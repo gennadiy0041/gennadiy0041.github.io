@@ -78,8 +78,6 @@ const DEFAULTS: Record<Kind, number> = { project: 5, achievement: 5, section: In
 const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
 const DURATION = 180;
 const FLASH_MS = 1600;
-/** A best hit below this is weak enough to also try the other keyboard layout. */
-const WEAK_HIT = 0.4;
 /** [ ] ; ' , . ` beside a Latin letter: on ЙЦУКЕН these keys type letters ("," is "б"), so the layout is probably wrong. */
 const WRONG_LAYOUT = /[a-z][[\];',.`]|[[\];',.`][a-z]/i;
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]';
@@ -197,13 +195,12 @@ function compute(query: string): Group[] {
   }
   const docs = [...indexDocs, ...sectionDocs];
   let hits = search(docs, query);
-  // Typed with the wrong keyboard layout ("[frfnjy" for "хакатон", ",jn" for "бот")? Try the other one: when nothing
-  // was found, when the best hit is weak, or when the keys themselves give it away.
+  // Typed with the wrong keyboard layout ("[frfnjy" for "хакатон", ",jn" for "бот")? Try the other one when nothing was
+  // found, or when the keys themselves give it away.
   const swapped = switchLayout(query);
-  const giveaway = WRONG_LAYOUT.test(query);
-  if (swapped !== query.toLowerCase() && (!hits.length || giveaway || hits[0].score < WEAK_HIT)) {
+  if (swapped !== query.toLowerCase() && (!hits.length || WRONG_LAYOUT.test(query))) {
     const other = search(docs, swapped);
-    if (other.length && (!hits.length || giveaway || other[0].score > hits[0].score)) hits = other;
+    if (other.length) hits = other;
   }
   const all = hits.map((h): Row => ({ entry: h.item, ranges: h.ranges }));
   const groups = KIND_ORDER.map((kind) => group(kind, all.filter(byKind(kind)), LIMIT[kind])).filter((g) => g.rows.length);
@@ -430,6 +427,12 @@ function startErrand(target: HTMLElement): () => boolean {
   return () => mine === errand && target.isConnected && !hasOpenLayer();
 }
 
+/** Any part of the element inside the viewport? */
+function onScreen(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < window.innerHeight;
+}
+
 /** Bring an achievement row on this page into view, flash it and open its document. */
 async function reveal(id: string, doc: boolean): Promise<void> {
   const row = document.getElementById(`a-${id}`);
@@ -440,11 +443,11 @@ async function reveal(id: string, doc: boolean): Promise<void> {
   await nextFrame();
   await nextFrame();
   await scrollToElement(row, 'center');
-  if (!current()) return;
+  if (!current() || !onScreen(row)) return; // scrolled away with the keyboard or the scrollbar meanwhile
   flash(row);
   if (doc) {
     if (motionAllowed()) await wait(220);
-    if (!current()) return;
+    if (!current() || !onScreen(row)) return;
     document.dispatchEvent(new CustomEvent('lightbox:open', { detail: { group: 'achievements', id } }));
   }
   // No lightbox opened (no document, or no trigger in the row): keyboard focus lands on the row.
@@ -452,11 +455,12 @@ async function reveal(id: string, doc: boolean): Promise<void> {
 }
 
 async function choose(entry: Entry, newTab: boolean): Promise<void> {
+  const mine = ++errand;
   if (entry.kind === 'section') {
     const { el } = entry;
     if (el) {
       await closePalette({ restoreFocus: false });
-      if (!el.isConnected) return;
+      if (mine !== errand || !el.isConnected) return; // reopened while fading out
       const current = startErrand(el);
       await scrollToElement(el, 'start');
       if (current()) focusDestination(el);
@@ -466,7 +470,7 @@ async function choose(entry: Entry, newTab: boolean): Promise<void> {
   const onPage = entry.kind === 'achievement' && document.getElementById(`a-${entry.id}`);
   if (onPage) {
     await closePalette({ restoreFocus: false });
-    await reveal(entry.id, Boolean(entry.doc));
+    if (mine === errand) await reveal(entry.id, Boolean(entry.doc));
     return;
   }
   if (!entry.href) return;

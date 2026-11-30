@@ -96,13 +96,22 @@ const links = [
     position: fixed;
     inset: 0 0 auto 0;
     z-index: 50;
+    transition: transform 0.5s var(--ease-out-expo);
+  }
+  /* The glass is a layer of its own. On the header itself, backdrop-filter would make the header the containing block
+     of the full-screen mobile menu inside it, and on a scrolled page the menu opened as a strip as tall as the header. */
+  .site-nav::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-bottom: 1px solid transparent;
+    pointer-events: none;
     transition:
-      transform 0.5s var(--ease-out-expo),
       background-color 0.4s,
       border-color 0.4s;
-    border-bottom: 1px solid transparent;
   }
-  :global(html[data-scrolled]) .site-nav {
+  :global(html[data-scrolled]) .site-nav::before {
     background: color-mix(in oklab, var(--color-ink-900) 72%, transparent);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);

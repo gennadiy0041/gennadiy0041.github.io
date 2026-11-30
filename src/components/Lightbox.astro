@@ -196,7 +196,7 @@ const t = useT(lang);
     font-family: var(--font-mono);
     font-size: 0.78rem;
     letter-spacing: 0.08em;
-    color: var(--text-dim);
+    color: var(--text);
     font-variant-numeric: tabular-nums;
     padding: 0.3rem 0.65rem;
     border-radius: 999px;
@@ -247,6 +247,11 @@ const t = useT(lang);
   .lbx-btn[aria-pressed='true'] .lbx-plus {
     display: none;
   }
+  /* a dark ring around the focus outline keeps it visible over white paper */
+  .lbx-btn:focus-visible,
+  .lbx-nav:focus-visible {
+    box-shadow: 0 0 0 6px rgb(8 9 11 / 0.75);
+  }
   .lbx-nav {
     position: absolute;
     z-index: 1; /* above the caption bar, which reaches under the arrows on phones */
@@ -278,11 +283,12 @@ const t = useT(lang);
     gap: 0.3rem;
     text-align: center;
     background: linear-gradient(to top, rgb(5 6 7 / 0.9), rgb(5 6 7 / 0));
-    pointer-events: none;
     transition: opacity 0.25s ease-out;
   }
+  /* only while zoomed: otherwise a tap on the caption would reach the stage and close the viewer */
   .lbx.is-zoomed .lbx-bar {
     opacity: 0;
+    pointer-events: none;
   }
   .lbx-title {
     max-width: 62ch;

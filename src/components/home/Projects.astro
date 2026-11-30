@@ -163,6 +163,7 @@ const sizesFor = (size: string) =>
     display: flex;
     flex: 1;
     flex-direction: column;
+    min-width: 0; /* a long status must not push the text column out of the card */
     padding: 1rem 1.2rem 1.2rem;
   }
   .pcard-meta {
@@ -172,10 +173,16 @@ const sizesFor = (size: string) =>
     gap: 0.8rem;
     min-width: 0;
   }
+  .pcard-meta > :first-child {
+    flex: none;
+  }
+  /* a block instead of .chip's inline-flex: only block text can end in an ellipsis */
   .pcard-chip {
-    max-width: 78%;
+    display: block;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: calc(1.75rem - 2px);
   }
   .pcard-event {
     margin-top: 0.9rem;
@@ -271,6 +278,14 @@ const sizesFor = (size: string) =>
     }
     .size-lg .pcard-tagline {
       -webkit-line-clamp: 2;
+    }
+    /* the wide card has room for the whole status */
+    .size-lg .pcard-chip {
+      height: auto;
+      padding-block: 0.28rem;
+      border-radius: 0.9rem;
+      line-height: 1.3;
+      white-space: normal;
     }
     .size-lg .pcard-arrow {
       right: auto;

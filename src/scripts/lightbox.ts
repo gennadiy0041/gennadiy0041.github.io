@@ -176,7 +176,7 @@ const TAP_SLOP_TOUCH = 10;
 const TAP_SLOP_MOUSE = 4;
 /** Presses on the stage this soon after opening belong to the click that opened it (a double click on a tile). */
 const OPEN_GUARD_MS = 400;
-/** A second tap this soon after a tap that zoomed in is the rest of a double tap: it must not zoom back out. */
+/** A second tap this soon after a tap that zoomed is the rest of a double tap: it must not undo the first. */
 const DOUBLE_TAP_MS = 320;
 /** Arrow-key step of a zoomed image, px. */
 const PAN_STEP = 90;
@@ -831,7 +831,6 @@ function onPointerUp(e: PointerEvent): void {
       endPinch();
       const [rest] = [...pointers.values()];
       Object.assign(g, { mode: scale > 1 ? 'pan' : 'idle', x0: rest.x, y0: rest.y, tx0: tx, ty0: ty });
-      if (scale > 1) u.frame.classList.add('is-dragging');
     } else if (!pointers.size) {
       g.mode = 'idle';
       endPinch();
@@ -846,9 +845,9 @@ function onPointerUp(e: PointerEvent): void {
   const cancelled = e.type === 'pointercancel';
   if (mode === 'pending' && !cancelled) {
     if (g.onImage) {
-      if (scale > 1 && performance.now() - tapZoomedAt < DOUBLE_TAP_MS) return;
+      if (performance.now() - tapZoomedAt < DOUBLE_TAP_MS) return;
       toggleZoom(e.clientX, e.clientY);
-      tapZoomedAt = scale > 1 ? performance.now() : -Infinity;
+      tapZoomedAt = performance.now();
     } else {
       if (g.touch) swallowNextClick();
       closeLightbox();

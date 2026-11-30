@@ -222,7 +222,7 @@ const SKIPPABLE = new Set(['и', 'в', 'во', 'на', 'по', 'с', 'к', 'о',
  * together ("2021" out of "20–21 ноября").
  */
 function acronymMatch(term: string, f: PreparedField<string>): Match | null {
-  if (/\d/.test(term)) return null;
+  if (/^\d+$/.test(term)) return null;
   const { text } = f.folded;
   /** Word prefixes that spell term.slice(k) from word w on, or null. */
   const spell = (k: number, w: number): Range[] | null => {
