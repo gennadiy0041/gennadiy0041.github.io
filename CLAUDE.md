@@ -40,8 +40,10 @@
 ```yaml
 title: { ru: "...", en: "..." }        # коротко: что и где
 event: { ru: "...", en: "..." }        # название конкурса/конференции/курса
+venue: { ru: "...", en: "..." }        # (необязательно) короткое имя для бегущей строки «Где я участвовал и выступал»
 issuer: { ru: "...", en: "..." }       # кто выдал
 date: 2026-11-11                       # YYYY | YYYY-MM | YYYY-MM-DD — как на документе
+dateApprox: false                      # true — даты на документе нет, год взят из контекста (на сайте «≈ 2024»)
 category: hackathon                    # hackathon | pitch-startup | conference | publication | olympiad | competition | sport | course | language-test | grant-scholarship | academic-mobility | volunteering | work | other
 level: national                        # international | national | regional | city | university | school | online | unknown
 result: { ru: "Финалист", en: "Finalist" }
@@ -50,18 +52,31 @@ podium: true                           # призовое место / побе�
 featured: false                        # 8–10 сильнейших
 project: tamyr                         # (необязательно) id проекта из content/projects
 image: ./media/<id>.webp               # ставит `npm run media`
+imageKind: document                    # photo — это фото с события, а не документ (не попадает в сетку «Документы»)
+imageAlt: { ru: "...", en: "..." }     # что на картинке
 source: [{ sha256: "...", pages: "1" }]
 redact: [{ page: 1, x: 0.71, y: 0.06, w: 0.22, h: 0.04, kind: doc-number }]
+keep: []                               # кандидаты сильного вида, которые видны сознательно (docs/SYNC.md, шаг 5)
 crop: { x: 0.05, y: 0.03, w: 0.9, h: 0.94 }   # необязательно
+rotate: 90                             # необязательно: 90 | 180 | 270, если страница лежит боком
 ```
 
 Черновики и скрытые записи в `content/` не кладём (файлы, начинающиеся с `_`, сборка игнорирует).
+Репозиторий публичный: комментарии в YAML и тексты коммитов видит любой — никаких пометок о решениях Геннадия и личном.
+
+**Снять ачивку с сайта:** скопируй `<id>.md` и `<id>.webp` в `.private/hidden/`, удали их из `content/achievements/`,
+затем `npm run sync -- --hide <sha12> --reason <код> --note "почему"`. Вернуть — скопировать обратно и `--link`.
+
+**Сомнение в самом документе** (имя вписано поверх бланка, нет номера, событие не находится) — запись можно сделать со слов
+Геннадия без `source` и картинки, а картинку ставить после его ответа.
 
 ## Проекты и профиль
 
 - `content/projects/<id>.md`: name, tagline, event, date, status, result, problem / did / outcome (RU+EN), stack, metrics, links, cover, gallery, size (xl|lg|md|sm — размер в bento), order.
 - `content/profile.yaml`: имя, фразы для печатающейся строки (глаголы, не должности), intro, about, образование, опыт, навыки, языки, контакты, фото.
-- Картинки проектов/профиля обрабатываются через `.private/media-map.json` → `npm run media`.
+- Картинки проектов/профиля обрабатываются через `.private/media-map.json` → `npm run media`. Фрагменты по проектам лежат
+  в `.private/media-map.d/<проект>.json`; новый фрагмент допиши в общий `media-map.json` до запуска.
+- Уровни языков — только со слов Геннадия, не завышать.
 
 ## Команды
 
@@ -78,3 +93,12 @@ npm run media -- --check    # проверить, что у всех ачиво�
 - `src/components/` — секции главной (`home/*`), страница проекта, резюме (`ResumeDoc.astro`), OG-карточки (`pages/og-card`).
 - `src/scripts/` — анимации (`motion.ts`: Lenis + GSAP), UI (`ui.ts`), WebGL-фон (`hero-gl.ts`), поиск Ctrl+K (`palette.ts`), лайтбокс (`lightbox.ts`).
 - Тяжёлые эффекты только при `html.rich` (десктоп, мышь, без «уменьшить движение»); на телефонах и при reduced motion — статично.
+- Первый экран рисуется без скриптов: появление — CSS, фон — `src/assets/hero-poster.webp`. GSAP и Lenis грузятся при первом
+  действии (или через 1,5 с после загрузки), WebGL — при первом движении мыши и проявляется поверх постера (`src/scripts/idle.ts`,
+  `app.ts`). Поэтому `window.__lenis` сначала нет: прокрутка должна работать и без него.
+- Постер — кадр `POSTER_FRAME` того же шейдера. Меняешь вид шейдера — перепеки постер (`.private/tools/bake-poster.mjs`),
+  иначе при проявлении будет скачок.
+- Шейдер отдаёт премультиплицированный цвет (`rgb ≤ a`), контекст — `premultipliedAlpha: true`: с «прямой» прозрачностью Edge
+  показывал на экране фиолетовый фон с рябью, хотя скриншоты из DevTools были верными.
+- Без `mix-blend-mode` и `opacity` у больших слоёв первого экрана: на холодном GPU они дают долгую заминку.
+- Поиск (`src/lib/search.ts`): слово > начало слова > подстрока > опечатка > сокращение из начал слов подряд.

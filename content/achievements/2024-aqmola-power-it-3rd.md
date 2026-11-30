@@ -42,8 +42,6 @@ source:
     pages: ""
   - sha256: 51cbf7c08060a2209a0f2508f5afc02d5d15db939b044b6f5b85be48b28b42f8
     pages: ""
-  - sha256: 5066a2da652e80108002afb3f7e09318b57f6975be3abaa083754ef3b1899e53
-    pages: "1"
 redact: []
 crop: { x: 0.013, y: 0.014, w: 0.973, h: 0.95 }
 imageAlt:

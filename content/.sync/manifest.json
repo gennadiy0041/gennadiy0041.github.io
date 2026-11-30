@@ -551,14 +551,9 @@
       "firstSeen": "2026-11-16",
       "items": [
         {
-          "pages": "1",
-          "status": "entry",
-          "entry": "2024-aqmola-power-it-3rd"
-        },
-        {
-          "pages": "1",
+          "pages": "all",
           "status": "hidden",
-          "reason": "ask"
+          "reason": "personal-doc"
         }
       ]
     },
@@ -1467,13 +1462,8 @@
       "items": [
         {
           "pages": "all",
-          "status": "entry",
-          "entry": "2024-aqmola-power-it-3rd"
-        },
-        {
-          "pages": "all",
           "status": "hidden",
-          "reason": "not-achievement"
+          "reason": "personal-doc"
         }
       ]
     },
