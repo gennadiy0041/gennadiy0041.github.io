@@ -28,7 +28,8 @@ export function initNav() {
     window.addEventListener('scroll', navScroll, { passive: true });
     // Mac users see ⌘ instead of Ctrl
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeMenu();
+      if (e.key !== 'Escape' || e.defaultPrevented || !closeMenu()) return;
+      document.querySelector<HTMLElement>('[data-menu-open]')?.focus({ preventScroll: true });
     });
     document.addEventListener('click', (e) => {
       const t = e.target as Element;
@@ -71,13 +72,15 @@ function openMenu() {
   html.style.overflow = 'hidden';
   m.querySelector<HTMLElement>('[data-menu-close]')?.focus();
 }
-function closeMenu() {
+/** Closes the mobile menu; false when it was not open. */
+export function closeMenu(): boolean {
   const m = document.querySelector<HTMLElement>('[data-menu]');
-  if (!m || m.hidden) return;
+  if (!m || m.hidden) return false;
   m.hidden = true;
   document.querySelector<HTMLElement>('[data-menu-open]')?.setAttribute('aria-expanded', 'false');
   window.__lenis?.start();
   html.style.overflow = '';
+  return true;
 }
 
 /* ------------------------------------------------------------- Timeline */

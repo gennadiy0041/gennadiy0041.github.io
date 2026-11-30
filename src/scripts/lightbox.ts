@@ -174,6 +174,12 @@ const RADIUS = 10;
 const MAX_ZOOM = 4;
 const TAP_SLOP_TOUCH = 10;
 const TAP_SLOP_MOUSE = 4;
+/** Presses on the stage this soon after opening belong to the click that opened it (a double click on a tile). */
+const OPEN_GUARD_MS = 400;
+/** A second tap this soon after a tap that zoomed in is the rest of a double tap: it must not zoom back out. */
+const DOUBLE_TAP_MS = 320;
+/** Arrow-key step of a zoomed image, px. */
+const PAN_STEP = 90;
 
 let ui: Ui | null = null;
 let bound = false;
@@ -189,6 +195,8 @@ let ty = 0;
 let loadToken = 0;
 let spinnerTimer = 0;
 let resizeFrame = 0;
+let openedAt = 0;
+let tapZoomedAt = -Infinity;
 const preloaded = new Map<string, HTMLImageElement>();
 
 const pointers = new Map<number, { x: number; y: number }>();
@@ -347,12 +355,16 @@ function applyTransform(animate: boolean): void {
   u.frame.classList.toggle('is-animating', animate && motionAllowed());
   u.frame.style.transform = scale === 1 && !tx && !ty ? '' : `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
   u.frame.classList.toggle('is-zoomed', scale > 1);
+  u.root.classList.toggle('is-zoomed', scale > 1); // the caption steps aside, or it would cover the bottom lines
   u.zoom.setAttribute('aria-pressed', String(scale > 1));
 }
 
-/** Ask srcset for a sharper candidate once a zoom gesture settles. */
+/**
+ * Ask srcset for a sharper candidate once a zoom gesture settles. Not before the first file is there: a new `sizes`
+ * would restart the download and reject the pending decode(). load() catches up when it is done.
+ */
 function refreshSizes(): void {
-  ui?.img.setAttribute('sizes', sizesFor(fit.w * scale));
+  if (ui?.frame.classList.contains('is-loaded')) ui.img.setAttribute('sizes', sizesFor(fit.w * scale));
 }
 
 /** Zoom to `next` keeping the point (px, py) under the pointer. */
@@ -423,6 +435,7 @@ function load(slide: Slide): void {
       slide.h = u.img.naturalHeight;
       layout();
     }
+    refreshSizes();
     preloadAround();
   };
   u.frame.classList.remove('is-loaded', 'is-error');
@@ -438,7 +451,21 @@ function load(slide: Slide): void {
   // decode() also rejects when a newer slide replaced the source mid-flight; the token filters that out.
   u.img.decode().then(
     () => done(true),
-    () => done(u.img.complete && u.img.naturalWidth > 0),
+    () => {
+      if (token !== loadToken) return;
+      if (u.img.complete) {
+        done(u.img.naturalWidth > 0);
+        return;
+      }
+      // The browser restarted the download (another srcset candidate): wait for that file instead of giving up.
+      const finish = () => {
+        u.img.removeEventListener('load', finish);
+        u.img.removeEventListener('error', finish);
+        done(u.img.naturalWidth > 0);
+      };
+      u.img.addEventListener('load', finish);
+      u.img.addEventListener('error', finish);
+    },
   );
 }
 
@@ -535,11 +562,12 @@ function animateOut(dragY: number | undefined): Animation[] {
   const u = ui!;
   const motion = motionAllowed();
   const opacity = getComputedStyle(u.backdrop).opacity;
+  const bars = chrome(u).map((c) => [c, getComputedStyle(c).opacity] as const);
   const frameNow = u.frame.style.transform || 'translate3d(0, 0, 0)';
   u.frame.getAnimations().forEach((a) => a.cancel());
   const anims = [
     u.backdrop.animate([{ opacity }, { opacity: 0 }], { duration: motion ? 280 : 140, easing: 'ease-out', fill: 'forwards' }),
-    ...chrome(u).map((c) => c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' })),
+    ...bars.map(([c, from]) => c.animate([{ opacity: from }, { opacity: 0 }], { duration: 120, fill: 'forwards' })),
   ];
   const slide = slides[current];
   const to = motion && scale === 1 && dragY === undefined && slide ? flipFrom(slide.el) : null;
@@ -575,6 +603,7 @@ function open(index: number, el: HTMLElement): void {
   generation++;
   u.root.getAnimations({ subtree: true }).forEach((a) => a.cancel());
   isOpen = true;
+  openedAt = performance.now();
   trigger = el;
   u.root.hidden = false;
   u.root.classList.toggle('is-single', slides.length < 2);
@@ -730,6 +759,7 @@ function onPointerDown(e: PointerEvent): void {
   if (!u || !isOpen || (e.pointerType === 'mouse' && e.button !== 0)) return;
   // No native image drag or text selection while we handle the gesture.
   e.preventDefault();
+  if (performance.now() - openedAt < OPEN_GUARD_MS) return;
   u.stage.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 2) {
@@ -797,9 +827,11 @@ function onPointerUp(e: PointerEvent): void {
   const u = ui;
   if (g.mode === 'pinch') {
     if (pointers.size === 1) {
-      // one finger left: continue as a pan from where it is now
+      // One finger left: settle the picture first (back to fit, or inside its limits), then go on panning from there.
+      endPinch();
       const [rest] = [...pointers.values()];
       Object.assign(g, { mode: scale > 1 ? 'pan' : 'idle', x0: rest.x, y0: rest.y, tx0: tx, ty0: ty });
+      if (scale > 1) u.frame.classList.add('is-dragging');
     } else if (!pointers.size) {
       g.mode = 'idle';
       endPinch();
@@ -814,7 +846,9 @@ function onPointerUp(e: PointerEvent): void {
   const cancelled = e.type === 'pointercancel';
   if (mode === 'pending' && !cancelled) {
     if (g.onImage) {
+      if (scale > 1 && performance.now() - tapZoomedAt < DOUBLE_TAP_MS) return;
       toggleZoom(e.clientX, e.clientY);
+      tapZoomedAt = scale > 1 ? performance.now() : -Infinity;
     } else {
       if (g.touch) swallowNextClick();
       closeLightbox();
@@ -861,6 +895,26 @@ function onDocumentClick(e: MouseEvent): void {
   openLightbox(el);
 }
 
+/** Arrow keys and PageUp / PageDown move a zoomed image; true when the key was one of them. */
+function panByKey(key: string): boolean {
+  const page = ui!.root.clientHeight * 0.8;
+  const steps: Record<string, readonly [number, number]> = {
+    ArrowLeft: [PAN_STEP, 0],
+    ArrowRight: [-PAN_STEP, 0],
+    ArrowUp: [0, PAN_STEP],
+    ArrowDown: [0, -PAN_STEP],
+    PageUp: [0, page],
+    PageDown: [0, -page],
+  };
+  const step = steps[key];
+  if (!step) return false;
+  tx += step[0];
+  ty += step[1];
+  clampPan();
+  applyTransform(true);
+  return true;
+}
+
 function onKeydown(e: KeyboardEvent): void {
   const u = ui;
   if (!u) return;
@@ -879,11 +933,22 @@ function onKeydown(e: KeyboardEvent): void {
     return;
   }
   if (!isTopLayer(u.root) || e.defaultPrevented) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeLightbox();
+    return;
+  }
+  if (e.key === 'Tab') {
+    trapFocus(e, u.root);
+    return;
+  }
+  // Alt+Left, Ctrl+Home and the like belong to the browser.
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (scale > 1 && panByKey(e.key)) {
+    e.preventDefault();
+    return;
+  }
   switch (e.key) {
-    case 'Escape':
-      e.preventDefault();
-      closeLightbox();
-      return;
     case 'ArrowLeft':
       e.preventDefault();
       go(-1);
@@ -900,12 +965,9 @@ function onKeydown(e: KeyboardEvent): void {
       e.preventDefault();
       if (current !== slides.length - 1) show(slides.length - 1, 1);
       return;
-    case 'Tab':
-      trapFocus(e, u.root);
-      return;
   }
   // e.code keeps Z working on the Russian layout (where the key types "я")
-  if (e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (e.code === 'KeyZ') {
     e.preventDefault();
     toggleZoom();
   }
@@ -913,7 +975,7 @@ function onKeydown(e: KeyboardEvent): void {
 
 function onOpenRequest(e: Event): void {
   const { group, id } = (e as CustomEvent<{ group?: string; id?: string }>).detail ?? {};
-  if (!group || !id) return;
+  if (!group || !id || (hasOpenLayer() && !(ui && isTopLayer(ui.root)))) return;
   const matches = [
     ...document.querySelectorAll<HTMLElement>(`[data-lb][data-lb-group="${CSS.escape(group)}"][data-lb-id="${CSS.escape(id)}"]`),
   ];

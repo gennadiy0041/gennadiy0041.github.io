@@ -17,6 +17,7 @@ import { prefetch } from 'astro:prefetch';
 import type { ClientIndex } from '../lib/data';
 import { prepare, search, segments, switchLayout, tokenize, type PreparedDoc, type Range, type SearchField } from '../lib/search';
 import { getLenis, hasOpenLayer, isTopLayer, motionAllowed, popLayer, pushLayer, settled, trapFocus } from './lightbox';
+import { closeMenu } from './ui';
 
 type Kind = 'project' | 'achievement' | 'section';
 type Field = 't' | 'alt' | 's' | 'r' | 'i' | 'e' | 'd' | 'gl' | 'lv' | 'st' | 'id';
@@ -49,6 +50,8 @@ interface Row {
 interface Group {
   kind: Kind;
   rows: Row[];
+  /** How many there are; the list may show fewer. */
+  total: number;
 }
 
 interface Ui {
@@ -75,6 +78,10 @@ const DEFAULTS: Record<Kind, number> = { project: 5, achievement: 5, section: In
 const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
 const DURATION = 180;
 const FLASH_MS = 1600;
+/** A best hit below this is weak enough to also try the other keyboard layout. */
+const WEAK_HIT = 0.4;
+/** [ ] ; ' , . ` beside a Latin letter: on ЙЦУКЕН these keys type letters ("," is "б"), so the layout is probably wrong. */
+const WRONG_LAYOUT = /[a-z][[\];',.`]|[[\];',.`][a-z]/i;
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]';
 
 const ICONS: Record<Kind, string> = {
@@ -101,6 +108,8 @@ let sectionDocs: PreparedDoc<Entry, Field>[] = [];
 let rows: Row[] = [];
 let active = -1;
 let returnFocus: HTMLElement | null = null;
+/** Bumped whenever the visitor moves on; a choice that is still scrolling to its target then gives up. */
+let errand = 0;
 /** Achievement to reveal once navigation to its page finishes. */
 let pendingReveal: { id: string; doc: boolean } | null = null;
 const thumbs = new Map<string, HTMLImageElement>();
@@ -163,7 +172,20 @@ function readSections(): void {
       const label = el.dataset.sectionLabel ?? '';
       return { kind: 'section', id: el.id, title: label, el, text: { t: label, id: el.id }, meta: [] };
     });
+  // Sections of the home page stay reachable from every other page (their links are in the header).
+  const here = new Set(sectionEntries.map((s) => s.id));
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-nav-link]')) {
+    const id = a.dataset.navLink ?? '';
+    const label = a.textContent?.trim() ?? '';
+    if (!id || !label || here.has(id)) continue;
+    here.add(id);
+    sectionEntries.push({ kind: 'section', id, title: label, href: a.href, text: { t: label, id }, meta: [] });
+  }
   sectionDocs = prepare(sectionEntries.map(toDoc));
+}
+
+function group(kind: Kind, rows: Row[], limit: number): Group {
+  return { kind, rows: rows.slice(0, limit), total: rows.length };
 }
 
 function compute(query: string): Group[] {
@@ -171,21 +193,20 @@ function compute(query: string): Group[] {
   if (!tokenize(query).length) {
     // No query: the first projects (bento order), the newest achievements, every section.
     const all = [...indexEntries, ...sectionEntries].map((entry): Row => ({ entry, ranges: {} }));
-    return KIND_ORDER.map((kind) => ({ kind, rows: all.filter(byKind(kind)).slice(0, DEFAULTS[kind]) })).filter(
-      (g) => g.rows.length,
-    );
+    return KIND_ORDER.map((kind) => group(kind, all.filter(byKind(kind)), DEFAULTS[kind])).filter((g) => g.rows.length);
   }
   const docs = [...indexDocs, ...sectionDocs];
   let hits = search(docs, query);
-  // Typed with the wrong keyboard layout ("[frfnjy" for "хакатон")? Try the other one.
-  if (!hits.length) {
-    const swapped = switchLayout(query);
-    if (swapped !== query.toLowerCase()) hits = search(docs, swapped);
+  // Typed with the wrong keyboard layout ("[frfnjy" for "хакатон", ",jn" for "бот")? Try the other one: when nothing
+  // was found, when the best hit is weak, or when the keys themselves give it away.
+  const swapped = switchLayout(query);
+  const giveaway = WRONG_LAYOUT.test(query);
+  if (swapped !== query.toLowerCase() && (!hits.length || giveaway || hits[0].score < WEAK_HIT)) {
+    const other = search(docs, swapped);
+    if (other.length && (!hits.length || giveaway || other[0].score > hits[0].score)) hits = other;
   }
   const all = hits.map((h): Row => ({ entry: h.item, ranges: h.ranges }));
-  const groups = KIND_ORDER.map((kind) => ({ kind, rows: all.filter(byKind(kind)).slice(0, LIMIT[kind]) })).filter(
-    (g) => g.rows.length,
-  );
+  const groups = KIND_ORDER.map((kind) => group(kind, all.filter(byKind(kind)), LIMIT[kind])).filter((g) => g.rows.length);
   // Hits are sorted best-first, so the group holding the best hit leads and Enter takes the best match.
   const rank = (g: Group) => all.indexOf(g.rows[0]);
   return groups.sort((a, b) => rank(a) - rank(b));
@@ -224,8 +245,10 @@ function thumbImg(src: string): HTMLImageElement {
 
 function metaLine(entry: Entry, ranges: Ranges): HTMLElement | null {
   const parts = entry.meta.filter((f) => entry.text[f]);
-  // A hit in an off-screen field (other-language title, event, stack…) goes first, so it is never truncated.
-  const extra = HIDDEN_FIELDS.find((f) => ranges[f]?.length && entry.text[f] && !parts.includes(f));
+  // A hit in an off-screen field (other-language title, event, stack…) goes first, so it is never truncated. Text in
+  // the other language joins only when nothing on screen explains the match.
+  const explained = Boolean(ranges.t?.length) || parts.some((f) => ranges[f]?.length);
+  const extra = HIDDEN_FIELDS.find((f) => ranges[f]?.length && entry.text[f] && !parts.includes(f) && !(f === 'alt' && explained));
   if (extra) parts.unshift(extra);
   if (!parts.length) return null;
   const line = h('span', 'pal-meta');
@@ -280,7 +303,7 @@ function render(): void {
       const headId = `pal-g-${g.kind}`;
       const group = h('div', 'pal-group', { role: 'group', 'aria-labelledby': headId });
       const head = h('div', 'pal-ghead', { id: headId, role: 'presentation' });
-      head.append(h('span', '', {}, u.labels[g.kind]), h('span', 'pal-gcount', { 'aria-hidden': 'true' }, String(g.rows.length)));
+      head.append(h('span', '', {}, u.labels[g.kind]), h('span', 'pal-gcount', { 'aria-hidden': 'true' }, g.rows.length < g.total ? `${g.rows.length} / ${g.total}` : String(g.total)));
       group.append(head, ...g.rows.map((row) => renderRow(row, index++)));
       return group;
     }),
@@ -390,18 +413,38 @@ function flash(el: HTMLElement): void {
   );
 }
 
+/**
+ * Starts an errand (scroll to a row, open its document) that the visitor can cancel by doing anything else: opening the
+ * palette again, choosing something else, scrolling, leaving the page. Returns a check to make after every wait.
+ */
+function startErrand(target: HTMLElement): () => boolean {
+  const mine = ++errand;
+  const cancel = () => {
+    if (mine === errand) errand++;
+  };
+  const events = ['wheel', 'touchmove'] as const;
+  for (const type of events) window.addEventListener(type, cancel, { capture: true, passive: true, once: true });
+  window.setTimeout(() => {
+    for (const type of events) window.removeEventListener(type, cancel, { capture: true });
+  }, 4000);
+  return () => mine === errand && target.isConnected && !hasOpenLayer();
+}
+
 /** Bring an achievement row on this page into view, flash it and open its document. */
 async function reveal(id: string, doc: boolean): Promise<void> {
   const row = document.getElementById(`a-${id}`);
   if (!row) return;
+  const current = startErrand(row);
   document.dispatchEvent(new CustomEvent('timeline:reveal', { detail: { id } }));
   // Give the timeline a frame to clear its filters and lay the row out again.
   await nextFrame();
   await nextFrame();
   await scrollToElement(row, 'center');
+  if (!current()) return;
   flash(row);
   if (doc) {
     if (motionAllowed()) await wait(220);
+    if (!current()) return;
     document.dispatchEvent(new CustomEvent('lightbox:open', { detail: { group: 'achievements', id } }));
   }
   // No lightbox opened (no document, or no trigger in the row): keyboard focus lands on the row.
@@ -410,12 +453,15 @@ async function reveal(id: string, doc: boolean): Promise<void> {
 
 async function choose(entry: Entry, newTab: boolean): Promise<void> {
   if (entry.kind === 'section') {
-    await closePalette({ restoreFocus: false });
-    if (entry.el?.isConnected) {
-      await scrollToElement(entry.el, 'start');
-      focusDestination(entry.el);
+    const { el } = entry;
+    if (el) {
+      await closePalette({ restoreFocus: false });
+      if (!el.isConnected) return;
+      const current = startErrand(el);
+      await scrollToElement(el, 'start');
+      if (current()) focusDestination(el);
+      return;
     }
-    return;
   }
   const onPage = entry.kind === 'achievement' && document.getElementById(`a-${entry.id}`);
   if (onPage) {
@@ -443,10 +489,14 @@ function setExpanded(open: boolean): void {
 export function openPalette(): void {
   const u = ui;
   if (!u || isOpen) return;
+  errand++;
+  // The mobile menu locks the page too: close it first, or closing the palette would restore the menu's lock.
+  const menuWasOpen = closeMenu();
   isOpen = true;
   generation++;
-  const focused = document.activeElement;
-  returnFocus = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+  const focused = menuWasOpen ? document.querySelector('[data-menu-open]') : document.activeElement;
+  // Reopened while still fading out, the focus is in the palette itself: keep the earlier target.
+  if (!u.root.contains(focused)) returnFocus = focused instanceof HTMLElement && focused !== document.body ? focused : null;
   readIndex();
   readSections();
   u.root.getAnimations({ subtree: true }).forEach((a) => a.cancel());
@@ -474,10 +524,10 @@ export function closePalette({ instant = false, restoreFocus = true } = {}): Pro
   isOpen = false;
   const gen = ++generation;
   const target = restoreFocus ? returnFocus : null;
-  returnFocus = null;
   setExpanded(false);
   const finish = () => {
     if (gen !== generation) return;
+    returnFocus = null;
     u.root.hidden = true;
     u.root.getAnimations({ subtree: true }).forEach((a) => a.cancel());
     popLayer(u.root);
@@ -514,8 +564,15 @@ function onKeydown(e: KeyboardEvent): void {
   if (isK && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (hasOpenLayer() && !isTopLayer(u.root)) return; // the lightbox is on top
     e.preventDefault();
+    if (e.repeat) return; // the key is being held down
     if (isOpen) void closePalette();
     else openPalette();
+    return;
+  }
+  // The panel handles its own keys; this is for focus that left it (a drag that started on the backdrop).
+  if (isOpen && e.key === 'Escape' && isTopLayer(u.root)) {
+    e.preventDefault();
+    void closePalette();
     return;
   }
   if (isOpen || hasOpenLayer() || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
@@ -530,6 +587,7 @@ function onPanelKeydown(e: KeyboardEvent): void {
   const u = ui;
   if (!u || !isOpen || e.isComposing) return;
   const n = rows.length;
+  const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
   switch (e.key) {
     case 'ArrowDown':
       e.preventDefault();
@@ -539,15 +597,19 @@ function onPanelKeydown(e: KeyboardEvent): void {
       e.preventDefault();
       if (n) setActive((active - 1 + n) % n);
       break;
+    // Without results, or with a modifier, Home and End edit the query as in any text field.
     case 'Home':
+      if (!n || !plain) break;
       e.preventDefault();
-      if (n) setActive(0);
+      setActive(0);
       break;
     case 'End':
+      if (!n || !plain) break;
       e.preventDefault();
-      if (n) setActive(n - 1);
+      setActive(n - 1);
       break;
     case 'Enter': {
+      if (e.target !== u.input) break; // the Close button keeps its own Enter
       e.preventDefault();
       const row = rows[active];
       if (row) void choose(row.entry, e.metaKey || e.ctrlKey);
@@ -584,6 +646,7 @@ function bindUi(u: Ui): void {
   u.panel.addEventListener('mousedown', (e) => {
     if (!(e.target as Element).closest('input, button')) e.preventDefault();
   });
+  u.backdrop.addEventListener('mousedown', (e) => e.preventDefault());
   // Hover selects, but only on real pointer movement: keyboard-driven scrolling must not steal the selection.
   u.list.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse') return;
@@ -591,6 +654,7 @@ function bindUi(u: Ui): void {
     if (i >= 0 && i !== active) setActive(i, false);
   });
   u.list.addEventListener('click', (e) => {
+    if (!isOpen) return; // the second half of a double click, while the palette fades out
     const row = rows[optionIndex(e.target)];
     if (row) void choose(row.entry, e.metaKey || e.ctrlKey);
   });
@@ -630,7 +694,10 @@ export function initPalette(): void {
     bound = true;
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('click', onDocumentClick);
-    document.addEventListener('astro:before-swap', () => void closePalette({ instant: true, restoreFocus: false }));
+    document.addEventListener('astro:before-swap', () => {
+      errand++;
+      void closePalette({ instant: true, restoreFocus: false });
+    });
   }
   if (isApple()) for (const el of document.querySelectorAll('[data-mod-key]')) el.textContent = '⌘';
   for (const el of document.querySelectorAll('[data-palette-open]')) {
@@ -648,7 +715,8 @@ export function initPalette(): void {
   if (pendingReveal) {
     const { id, doc } = pendingReveal;
     pendingReveal = null;
-    // The timeline and the lightbox initialise on the same page-load: act once they are wired.
-    requestAnimationFrame(() => requestAnimationFrame(() => void reveal(id, doc)));
+    // Only if this is the page that was asked for: another link may have overtaken the navigation. The timeline and the
+    // lightbox initialise on the same page-load: act once they are wired.
+    if (location.hash === `#a-${id}`) requestAnimationFrame(() => requestAnimationFrame(() => void reveal(id, doc)));
   }
 }

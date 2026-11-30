@@ -8,7 +8,7 @@
  * reported in the ORIGINAL string, ready to be wrapped in <mark>.
  *
  * Per query term (AND semantics, every term must match somewhere):
- *   whole word > word prefix > substring > 1-typo word (terms ≥ 5 letters) > subsequence.
+ *   whole word > word prefix > substring > 1-typo word (terms ≥ 5 letters) > acronym.
  */
 
 /** Half-open [start, end) span in UTF-16 code units. */
@@ -39,7 +39,6 @@ interface PreparedField<K extends string> {
   folded: Folded;
   /** Word spans in folded coordinates. */
   words: Range[];
-  starts: Set<number>;
 }
 
 export interface PreparedDoc<T, K extends string = string> {
@@ -81,6 +80,7 @@ const WORD = /[\p{L}\p{N}]+/gu;
 const Q_SUBSTRING = 0.55;
 const Q_TYPO_WORD = 0.5;
 const Q_TYPO_PREFIX = 0.44;
+const Q_ACRONYM = 0.34;
 /** Matches in non-winning fields still get highlighted when at least this good. */
 const Q_HIGHLIGHT = Q_SUBSTRING;
 const MAX_TERMS = 8;
@@ -167,7 +167,7 @@ function prepareField<K extends string>(field: SearchField<K>): PreparedField<K>
   if (!folded.text.trim()) return null;
   const words: Range[] = [];
   for (const m of folded.text.matchAll(WORD)) words.push([m.index, m.index + m[0].length]);
-  return { key: field.key, weight: field.weight, folded, words, starts: new Set(words.map(([s]) => s)) };
+  return { key: field.key, weight: field.weight, folded, words };
 }
 
 /** Fold and tokenize documents once; reuse the result for every keystroke. */
@@ -212,52 +212,38 @@ function typoMatch(term: string, f: PreparedField<string>): Match | null {
   return best;
 }
 
+/** Short function words an acronym may skip: "безопасность в ЧС" reads as "бч" just as well. */
+const SKIPPABLE = new Set(['и', 'в', 'во', 'на', 'по', 'с', 'к', 'о', 'от', 'для', 'при', 'из', 'a', 'an', 'the', 'of', 'in', 'on', 'for', 'and', 'to', 'at']);
+
 /**
- * fzf-style subsequence: the first letter must open a word, and at least half of the letters
- * must either open a word or follow the previous hit directly ("мк" → "Международная Конференция").
+ * Acronym: the term spells the beginnings of words that follow each other ("мк" → "Международная
+ * Конференция", "aih" → "AI Hackathon"); only function words may be skipped between them. Letters scattered
+ * over a long text are not a match: they made unrelated results out of any short query. Nor are numbers glued
+ * together ("2021" out of "20–21 ноября").
  */
-function subsequenceMatch(term: string, f: PreparedField<string>): Match | null {
+function acronymMatch(term: string, f: PreparedField<string>): Match | null {
+  if (/\d/.test(term)) return null;
   const { text } = f.folded;
-  let best: Match | null = null;
-  for (const [ws] of f.words) {
-    if (text[ws] !== term[0]) continue;
-    for (const preferWordStarts of [false, true]) {
-      const hits = [ws];
-      for (let k = 1; k < term.length; k++) {
-        const from = hits[k - 1] + 1;
-        let next = -1;
-        if (preferWordStarts) {
-          for (let p = text.indexOf(term[k], from); p >= 0; p = text.indexOf(term[k], p + 1)) {
-            if (f.starts.has(p)) {
-              next = p;
-              break;
-            }
-          }
-        }
-        if (next < 0) next = text.indexOf(term[k], from);
-        if (next < 0) break;
-        hits.push(next);
-      }
-      if (hits.length < term.length) continue;
-      let strong = 0;
-      hits.forEach((p, k) => {
-        if (f.starts.has(p) || (k > 0 && p === hits[k - 1] + 1)) strong++;
-      });
-      const quality = strong / term.length;
-      if (quality < 0.5) continue;
-      const gaps = hits[hits.length - 1] - hits[0] + 1 - term.length;
-      const q = 0.22 + 0.16 * quality - Math.min(0.08, gaps * 0.004);
-      if (best && q <= best.q) continue;
-      const ranges: Range[] = [];
-      for (const p of hits) {
-        const last = ranges[ranges.length - 1];
-        if (last && last[1] === p) last[1] = p + 1;
-        else ranges.push([p, p + 1]);
-      }
-      best = { q, ranges };
+  /** Word prefixes that spell term.slice(k) from word w on, or null. */
+  const spell = (k: number, w: number): Range[] | null => {
+    if (w >= f.words.length) return null;
+    const [ws, we] = f.words[w];
+    let len = 0;
+    while (k + len < term.length && ws + len < we && text[ws + len] === term[k + len]) len++;
+    for (; len > 0; len--) {
+      const here: Range = [ws, ws + len];
+      if (k + len === term.length) return [here];
+      const rest = spell(k + len, w + 1);
+      if (rest) return [here, ...rest];
     }
+    return k > 0 && SKIPPABLE.has(text.slice(ws, we)) ? spell(k, w + 1) : null;
+  };
+  for (let w = 0; w < f.words.length; w++) {
+    if (text[f.words[w][0]] !== term[0]) continue;
+    const ranges = spell(0, w);
+    if (ranges) return { q: w === 0 ? Q_ACRONYM + 0.04 : Q_ACRONYM, ranges };
   }
-  return best;
+  return null;
 }
 
 function matchField(term: string, f: PreparedField<string>): Match | null {
@@ -267,7 +253,7 @@ function matchField(term: string, f: PreparedField<string>): Match | null {
   if (term.length < 2) return null;
   const at = f.folded.text.indexOf(term);
   if (at >= 0) return { q: Q_SUBSTRING, ranges: [[at, at + term.length]] };
-  return (term.length >= 5 && typoMatch(term, f)) || subsequenceMatch(term, f);
+  return (term.length >= 5 && typoMatch(term, f)) || acronymMatch(term, f);
 }
 
 /** Folded span -> original span (one original char can fold into several or none). */
