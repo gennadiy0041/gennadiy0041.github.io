@@ -73,13 +73,12 @@ main:
       evidence: { ru: "National Founder Cup, Business Cup 2.0, AQMOLA POWER, AI-Sana, конференции.", en: "National Founder Cup, Business Cup 2.0, AQMOLA POWER, AI-Sana, conferences." }
   languages:
     - { name: { ru: "Русский", en: "Russian" }, level: { ru: "родной", en: "native" } }
-    - { name: { ru: "Английский", en: "English" }, level: { ru: "C1 (EF SET)", en: "C1 (EF SET)" } }
+    - { name: { ru: "Английский", en: "English" }, level: { ru: "B1–B2", en: "B1–B2" } }
     - { name: { ru: "Казахский", en: "Kazakh" }, level: { ru: "профессиональный", en: "professional" } }
     - { name: { ru: "Индонезийский", en: "Indonesian" }, level: { ru: "базовый", en: "basic" } }
-  # Confirmed by Gennadiy on 24.11.2026 (the t.me username is mnngkv_11; "mnnkgv11" is only its display name).
-  # A phone or WhatsApp number goes here only with his explicit OK.
+  # Public contacts (no phone numbers).
   contacts:
     - { kind: telegram, label: "Telegram · @mnngkv_11", url: "https://t.me/mnngkv_11", primary: true }
     - { kind: github, label: "GitHub · gennadiy0041", url: "https://github.com/gennadiy0041" }
     - { kind: instagram, label: "Instagram · @mnngkv_11", url: "https://www.instagram.com/mnngkv_11/" }
-  updated: "2026-11-24"
+  updated: "2026-11-30"

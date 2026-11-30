@@ -1088,6 +1088,18 @@
         }
       ]
     },
+    "a3cf1c4337d6297e94c6cdab566501e5eb8ee135cb33e488aa9d4e8f1fb9b62d": {
+      "ext": "pdf",
+      "pages": 1,
+      "firstSeen": "2026-11-30",
+      "items": [
+        {
+          "pages": "all",
+          "status": "entry",
+          "entry": "2026-sdg-impact-hackathon"
+        }
+      ]
+    },
     "a4fd0603d56f21fef099811da22256a294e6b804e278a5c65c830f136c80f570": {
       "ext": "jpg",
       "pages": 1,
@@ -1118,9 +1130,9 @@
       "firstSeen": "2026-11-16",
       "items": [
         {
-          "pages": "1",
-          "status": "entry",
-          "entry": "2025-ef-set-c1"
+          "pages": "all",
+          "status": "hidden",
+          "reason": "ask"
         }
       ]
     },
