@@ -4,15 +4,16 @@
  * Rendered at /resume/ and /en/resume/; scripts/postbuild.mjs prints it to
  * /cv/gennadiy-kozlov-<lang>.pdf and then deletes the HTML pages.
  *
- * Contract with postbuild: the root carries [data-resume] and data-density="normal". postbuild prints
- * the CV in a series of layouts until one fits on two pages without a tall gap before a page break:
- * data-density "normal" → "compact" (smaller type, tighter rhythm) → "tight" (compact type, and the
- * entries marked data-tight="hide" are dropped from the capped lists — see RESUME_LIMITS in
- * src/lib/resume.ts), first with every achievement group kept whole under its heading, then with
- * [data-split], which lets a group continue in the next column.
+ * Contract with postbuild: the root carries [data-resume], data-density and data-lists. postbuild prints the
+ * CV in a series of layouts until one fits on two pages without a tall gap before a page break:
+ *   data-density  "normal", then "compact" (smaller type, tighter rhythm);
+ *   data-lists    "full", then "medium" and "short": a capped list prints fewer entries (RESUME_LIMITS in
+ *                 src/lib/resume.ts). An element that only some lengths show names them in its data-in;
+ *   data-split    unset — every achievement group is kept whole under its heading; set, as the last resort —
+ *                 a group may continue in the next column.
  */
-import { getAchievements, getProfile, getProjects, getStats } from '../lib/data';
-import { fmtDate, loc, localizePath, type Lang } from '../i18n';
+import { getAchievements, getProfile, getProjects, getStats, skillLabel } from '../lib/data';
+import { fmtDate, loc, localizePath, type LStr, type Lang } from '../i18n';
 import {
   RESUME_T,
   achievementLine,
@@ -23,14 +24,15 @@ import {
   groupAchievements,
   localizePeriod,
   pickStats,
+  printedIn,
   projectLine,
   publicContacts,
   qrSvg,
   restNotes,
   resumeTitle,
   selectProjects,
+  typeset,
   updatedOn,
-  type RestNote,
 } from '../lib/resume';
 
 interface Props {
@@ -48,8 +50,11 @@ const [profile, achievements, projects, stats] = await Promise.all([
   getStats(),
 ]);
 
+/** A profile text in the language of the document, with the line-breaking glue. */
+const text = (v: LStr) => typeset(loc(v, lang), lang);
+
 const home = new URL(localizePath('/', lang), site).href;
-const intro = loc(profile.intro, lang);
+const intro = text(profile.intro);
 const location = loc(profile.location, lang);
 const contacts = publicContacts(profile);
 const numbers = pickStats(stats, lang);
@@ -63,13 +68,8 @@ const skills = capProfileList(
   'skills',
 );
 const { languages } = profile;
-const updated = updatedOn(profile);
+const updated = updatedOn();
 const qr = await qrSvg(home);
-
-/** A "more" line that only the tight layout prints is hidden as a whole by the other layouts. */
-const onlyTight = (notes: RestNote[]) => (notes.every((n) => n.tight === 'show') ? 'show' : undefined);
-/** data-tight of a printed entry: "hide" when the tight layout drops it. */
-const spare = (list: { spare: ReadonlySet<unknown> }, item: unknown) => (list.spare.has(item) ? 'hide' : undefined);
 
 /** Escapes text for a CSS string literal (used for the running footer in the page margin). */
 const cssString = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\A ')}"`;
@@ -86,7 +86,7 @@ const profileNotes = {
 ---
 
 <style is:inline set:html={runningFooter}></style>
-<article class="cv" data-resume data-density="normal">
+<article class="cv" data-resume data-density="normal" data-lists="full">
   <header>
     <div class="cv-kicker">
       <span class="cv-label">{t.kicker}</span>
@@ -143,7 +143,7 @@ const profileNotes = {
           {shownProjects.items.map((project) => {
             const p = projectLine(project, lang, site);
             return (
-              <li class="cv-project" data-tight={spare(shownProjects, project)}>
+              <li class="cv-project" data-in={printedIn(shownProjects, project)}>
                 <div class="cv-row">
                   <h3 class="cv-project-name">
                     <a href={p.href}>{p.name}</a>
@@ -162,15 +162,11 @@ const profileNotes = {
             );
           })}
         </ol>
-        {projectNotes.length > 0 && (
-          <p class="cv-more" data-tight={onlyTight(projectNotes)}>
-            <a href={`${home}#projects`}>
-              {projectNotes.map((n) => (
-                <span data-tight={n.tight}>{n.text}</span>
-              ))}
-            </a>
+        {projectNotes.map((note) => (
+          <p class="cv-more" data-in={note.in}>
+            <a href={`${home}#projects`}>{note.text}</a>
           </p>
-        )}
+        ))}
       </section>
     )
   }
@@ -184,7 +180,7 @@ const profileNotes = {
         </h2>
         <div class="cv-groups">
           {groups.map((g) => (
-            <section class="cv-group" data-group={g.key} aria-labelledby={`cv-g-${g.key}`}>
+            <section class="cv-group" aria-labelledby={`cv-g-${g.key}`}>
               <h3 class="cv-gh" id={`cv-g-${g.key}`}>
                 <span>{g.label}</span>
                 <span class="cv-count">{g.total}</span>
@@ -193,7 +189,7 @@ const profileNotes = {
                 {g.items.map((a) => {
                   const l = achievementLine(a, lang);
                   return (
-                    <li class="cv-ach" data-tight={spare(g, a)}>
+                    <li class="cv-ach" data-in={printedIn(g, a)}>
                       <time class="cv-date" datetime={a.data.date}>
                         {l.date}
                       </time>
@@ -210,15 +206,11 @@ const profileNotes = {
                   );
                 })}
               </ol>
-              {g.notes.length > 0 && (
-                <p class="cv-more" data-tight={onlyTight(g.notes)}>
-                  <a href={`${home}#achievements`}>
-                    {g.notes.map((n) => (
-                      <span data-tight={n.tight}>{n.text}</span>
-                    ))}
-                  </a>
+              {g.notes.map((note) => (
+                <p class="cv-more" data-in={note.in}>
+                  <a href={`${home}#achievements`}>{note.text}</a>
                 </p>
-              )}
+              ))}
             </section>
           ))}
         </div>
@@ -238,24 +230,20 @@ const profileNotes = {
                 </h2>
                 <ul>
                   {education.items.map((e) => (
-                    <li class="cv-entry" data-tight={spare(education, e)}>
+                    <li class="cv-entry" data-in={printedIn(education, e)}>
                       <div class="cv-row">
-                        <h3 class="cv-entry-title">{loc(e.title, lang)}</h3>
+                        <h3 class="cv-entry-title">{text(e.title)}</h3>
                         <span class="cv-when">{localizePeriod(e.period, lang)}</span>
                       </div>
-                      <p class="cv-entry-sub">{loc(e.place, lang)}</p>
+                      <p class="cv-entry-sub">{text(e.place)}</p>
                     </li>
                   ))}
                 </ul>
-                {profileNotes.education.length > 0 && (
-                  <p class="cv-more" data-tight={onlyTight(profileNotes.education)}>
-                    <a href={`${home}#about`}>
-                      {profileNotes.education.map((n) => (
-                        <span data-tight={n.tight}>{n.text}</span>
-                      ))}
-                    </a>
+                {profileNotes.education.map((note) => (
+                  <p class="cv-more" data-in={note.in}>
+                    <a href={`${home}#about`}>{note.text}</a>
                   </p>
-                )}
+                ))}
               </section>
             )}
             {experience.items.length > 0 && (
@@ -265,28 +253,24 @@ const profileNotes = {
                 </h2>
                 <ul>
                   {experience.items.map((x) => {
-                    const text = loc(x.text, lang);
+                    const story = text(x.text);
                     return (
-                      <li class="cv-entry" data-tight={spare(experience, x)}>
+                      <li class="cv-entry" data-in={printedIn(experience, x)}>
                         <div class="cv-row">
-                          <h3 class="cv-entry-title">{loc(x.role, lang)}</h3>
+                          <h3 class="cv-entry-title">{text(x.role)}</h3>
                           <span class="cv-when">{localizePeriod(x.period, lang)}</span>
                         </div>
-                        <p class="cv-entry-sub">{loc(x.org, lang)}</p>
-                        {text && <p class="cv-entry-text">{text}</p>}
+                        <p class="cv-entry-sub">{text(x.org)}</p>
+                        {story && <p class="cv-entry-text">{story}</p>}
                       </li>
                     );
                   })}
                 </ul>
-                {profileNotes.experience.length > 0 && (
-                  <p class="cv-more" data-tight={onlyTight(profileNotes.experience)}>
-                    <a href={`${home}#about`}>
-                      {profileNotes.experience.map((n) => (
-                        <span data-tight={n.tight}>{n.text}</span>
-                      ))}
-                    </a>
+                {profileNotes.experience.map((note) => (
+                  <p class="cv-more" data-in={note.in}>
+                    <a href={`${home}#about`}>{note.text}</a>
                   </p>
-                )}
+                ))}
               </section>
             )}
           </div>
@@ -300,21 +284,17 @@ const profileNotes = {
                 </h2>
                 <dl class="cv-skills">
                   {skills.items.map((s) => (
-                    <div data-tight={spare(skills, s)}>
+                    <div data-in={printedIn(skills, s)}>
                       <dt>{loc(s.group, lang)}</dt>
-                      <dd>{s.items.join(' · ')}</dd>
+                      <dd>{s.items.map((item) => typeset(skillLabel(item, lang), lang)).join(' · ')}</dd>
                     </div>
                   ))}
                 </dl>
-                {profileNotes.skills.length > 0 && (
-                  <p class="cv-more" data-tight={onlyTight(profileNotes.skills)}>
-                    <a href={`${home}#skills`}>
-                      {profileNotes.skills.map((n) => (
-                        <span data-tight={n.tight}>{n.text}</span>
-                      ))}
-                    </a>
+                {profileNotes.skills.map((note) => (
+                  <p class="cv-more" data-in={note.in}>
+                    <a href={`${home}#skills`}>{note.text}</a>
                   </p>
-                )}
+                ))}
               </section>
             )}
             {languages.length > 0 && (
@@ -419,6 +399,8 @@ const profileNotes = {
     --fs-small: 7.9pt;
     --fs-mono: 6.7pt;
     --gap: 8mm;
+    /* header rhythm: above the name, above the key numbers and inside their strip */
+    --head: 7mm;
     --sec: 7.5mm;
     --item: 2.6mm;
     --row: 1.55mm;
@@ -432,7 +414,7 @@ const profileNotes = {
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
-  .cv:is([data-density='compact'], [data-density='tight']) {
+  .cv[data-density='compact'] {
     --fs-name: 27pt;
     --fs-intro: 9.6pt;
     --fs-num: 17pt;
@@ -440,13 +422,15 @@ const profileNotes = {
     --fs-body: 8.3pt;
     --fs-small: 7.5pt;
     --fs-mono: 6.4pt;
+    --head: 5mm;
     --sec: 5.4mm;
     --item: 1.9mm;
     --row: 1.15mm;
   }
-  /* tight layout: drop the spare entries and swap in its own "ещё N" counts */
-  .cv[data-density='tight'] [data-tight='hide'],
-  .cv:not([data-density='tight']) [data-tight='show'] {
+  /* what the chosen list length leaves out */
+  .cv[data-lists='full'] [data-in]:not([data-in~='full']),
+  .cv[data-lists='medium'] [data-in]:not([data-in~='medium']),
+  .cv[data-lists='short'] [data-in]:not([data-in~='short']) {
     display: none;
   }
 
@@ -514,7 +498,7 @@ const profileNotes = {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
     column-gap: var(--gap);
-    margin-top: 7mm;
+    margin-top: var(--head);
   }
   .cv-name {
     font-family: var(--font-display), sans-serif;
@@ -560,7 +544,7 @@ const profileNotes = {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    margin-top: 6.5mm;
+    margin-top: calc(var(--head) - 0.5mm);
     border-top: 0.9pt solid var(--ink);
     border-bottom: 0.5pt solid var(--hair);
     break-inside: avoid;
@@ -569,7 +553,7 @@ const profileNotes = {
     display: flex;
     flex-direction: column;
     gap: 1.4mm;
-    padding: 3.6mm 4mm 3.4mm;
+    padding: calc(var(--head) / 2 + 0.1mm) 4mm calc(var(--head) / 2 - 0.1mm);
   }
   .cv-stats li:first-child {
     padding-left: 0;
@@ -617,14 +601,24 @@ const profileNotes = {
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
   }
+  /* title and date share a line; the title keeps at least 40% of it, so a date too long for the rest
+     moves under the title instead of squeezing or overrunning it */
   .cv-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 3mm;
+    gap: 0.5mm 3mm;
+  }
+  .cv-row > :first-child {
+    flex: 1 1 0;
+    min-width: 40%;
   }
   .cv-when {
-    flex: none;
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-left: auto;
+    text-align: right;
     font-family: var(--font-code), ui-monospace, monospace;
     font-size: var(--fs-mono);
     letter-spacing: 0.02em;
@@ -653,7 +647,7 @@ const profileNotes = {
     padding-block: var(--item);
     break-inside: avoid;
   }
-  /* rows after the first get a hairline (spare entries come last, so hiding them keeps this right) */
+  /* rows after the first get a hairline (a shorter list drops projects from its end, which keeps this right) */
   .cv-project:nth-child(n + 3) {
     border-top: 0.5pt solid var(--hair);
   }
@@ -677,16 +671,14 @@ const profileNotes = {
     font-size: var(--fs-small);
     color: var(--ink-3);
   }
-  .cv-outcome strong,
-  .cv-group[data-group='wins'] .cv-ach-meta strong {
+  .cv-outcome strong {
     display: inline-flex;
     align-items: center;
     gap: 1.3mm;
     font-weight: 600;
     color: var(--ink);
   }
-  .cv-outcome strong::before,
-  .cv-group[data-group='wins'] .cv-ach-meta strong::before {
+  .cv-outcome strong::before {
     content: '';
     flex: none;
     width: 1.3mm;

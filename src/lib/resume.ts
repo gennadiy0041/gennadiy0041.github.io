@@ -6,7 +6,7 @@
  *
  * Everything is a pure function of the content collections (read through src/lib/data.ts), so the
  * PDF and the cards are rebuilt from the same data on every build. The caps keep the résumé within
- * two A4 pages with real-size content (~40 achievements, ~8 projects); whatever does not fit is
+ * two A4 pages with real-size content (50 achievements, 15 projects); whatever does not fit is
  * counted and linked to the site ("ещё N — на сайте").
  */
 // @ts-expect-error -- `qrcode` ships without type declarations; `QrCodeApi` below types the one call we make.
@@ -19,29 +19,29 @@ export type Contact = ProfileData['contacts'][number];
 type Stats = Awaited<ReturnType<typeof getStats>>;
 
 /**
- * How many entries of a list are printed. `regular` is used by the normal and compact layouts; `tight`
- * by the tight layout that scripts/postbuild.mjs falls back to when even the compact typography runs
- * past two pages. Every list of unbounded length is capped, so only very long texts can push the CV
- * past two pages — postbuild then fails the build.
+ * Lengths of the printed lists. scripts/postbuild.mjs prints the CV with the full lists first and turns
+ * to the shorter ones only when even the compact typography runs past two pages. Every list of unbounded
+ * length is capped, so only very long texts can push the CV past two pages — postbuild then fails the
+ * build. Education and skills are short and say the most per line: they keep their length, and
+ * achievements and projects are dropped instead.
  */
-interface Limit {
-  regular: number;
-  tight: number;
-}
+export const LIST_LENGTHS = ['full', 'medium', 'short'] as const;
+export type ListLength = (typeof LIST_LENGTHS)[number];
 
+/** How many entries of a list each length prints. */
 export const RESUME_LIMITS = {
-  projects: { regular: 6, tight: 4 },
-  wins: { regular: 8, tight: 6 },
-  science: { regular: 5, tight: 3 },
-  startup: { regular: 5, tight: 3 },
-  learning: { regular: 4, tight: 2 },
-  mobility: { regular: 4, tight: 2 },
-  other: { regular: 3, tight: 2 },
-  education: { regular: 3, tight: 2 },
-  experience: { regular: 4, tight: 3 },
+  projects: { full: 6, medium: 4, short: 4 },
+  wins: { full: 8, medium: 7, short: 6 },
+  science: { full: 5, medium: 4, short: 3 },
+  startup: { full: 5, medium: 3, short: 3 },
+  learning: { full: 4, medium: 4, short: 2 },
+  mobility: { full: 4, medium: 2, short: 2 },
+  other: { full: 4, medium: 4, short: 2 },
+  education: { full: 3, medium: 3, short: 3 },
+  experience: { full: 4, medium: 4, short: 3 },
   /** skill groups */
-  skills: { regular: 6, tight: 4 },
-} as const satisfies Record<string, Limit>;
+  skills: { full: 6, medium: 6, short: 6 },
+} as const satisfies Record<string, Record<ListLength, number>>;
 
 /** Technologies printed per project. */
 const STACK_LIMIT = 5;
@@ -146,48 +146,87 @@ export function pickStats(stats: Stats, lang: Lang, max = 4): KeyNumber[] {
 /* ------------------------------------------------------------------ caps */
 
 export interface Capped<T> {
-  /** entries printed by the regular layout */
+  /** entries of the full list, in print order; `kept` says which of them each length prints */
   items: T[];
+  kept: Record<ListLength, ReadonlySet<T>>;
   total: number;
-  /** how many the regular layout leaves out (printed as "ещё N — на сайте") */
-  rest: number;
-  /** printed entries that the tight layout drops as well */
-  spare: ReadonlySet<T>;
-  /** how many the tight layout leaves out */
-  restTight: number;
 }
 
 /** Keeps the head of a list ranked most important first. */
-function cap<T>(ranked: readonly T[], { regular, tight }: Limit): Capped<T> {
-  const items = ranked.slice(0, regular);
-  const kept = Math.min(tight, items.length);
+function cap<T>(ranked: readonly T[], limit: Record<ListLength, number>): Capped<T> {
+  const head = (length: ListLength): ReadonlySet<T> => new Set(ranked.slice(0, limit[length]));
   return {
-    items,
+    items: ranked.slice(0, limit.full),
+    kept: { full: head('full'), medium: head('medium'), short: head('short') },
     total: ranked.length,
-    rest: ranked.length - items.length,
-    spare: new Set(items.slice(kept)),
-    restTight: ranked.length - kept,
   };
+}
+
+/** data-in of a printed element: the list lengths that show it, or `undefined` when all of them do. */
+const dataIn = (lengths: readonly ListLength[]) => (lengths.length < LIST_LENGTHS.length ? lengths.join(' ') : undefined);
+
+/** data-in of an entry of a capped list. */
+export function printedIn<T>(list: Capped<T>, item: T): string | undefined {
+  return dataIn(LIST_LENGTHS.filter((length) => list.kept[length].has(item)));
 }
 
 export interface RestNote {
   text: string;
-  /** "hide": printed by the regular layouts only; "show": by the tight layout only; unset: by both */
-  tight?: 'hide' | 'show';
+  /** data-in: the list lengths that leave out this many entries */
+  in?: string;
 }
 
-/** "ещё N — на сайте" under a capped list; the tight layout drops more entries, so it gets its own count. */
-export function restNotes(list: Capped<unknown>, lang: Lang): RestNote[] {
-  const more = RESUME_T[lang].more;
-  if (list.restTight === 0) return [];
-  if (list.rest === list.restTight) return [{ text: more(list.rest) }];
-  const tight: RestNote = { text: more(list.restTight), tight: 'show' };
-  return list.rest > 0 ? [{ text: more(list.rest), tight: 'hide' }, tight] : [tight];
+/** "ещё N — на сайте" under a capped list, one note per distinct N. */
+export function restNotes<T>(list: Capped<T>, lang: Lang): RestNote[] {
+  const lengthsByRest = Map.groupBy(LIST_LENGTHS, (length) => list.total - list.kept[length].size);
+  lengthsByRest.delete(0);
+  return [...lengthsByRest].map(([rest, lengths]) => ({ text: RESUME_T[lang].more(rest), in: dataIn(lengths) }));
 }
 
 /** Education, experience and skill groups, in the profile's own order (most important first). */
 export function capProfileList<T>(list: readonly T[], key: 'education' | 'experience' | 'skills'): Capped<T> {
   return cap(list, RESUME_LIMITS[key]);
+}
+
+/* ------------------------------------------------------------------ texts */
+
+const NBSP = ' ';
+
+/**
+ * Line-breaking glue for print (no-break spaces; the words stay as they are): a dash never starts a line,
+ * initials stay with the surname and a number with its short unit ("5 км"), and in Russian a one- or
+ * two-letter word ("и", "по", "им.") never ends a line.
+ */
+export function typeset(text: string, lang: Lang): string {
+  const glued = text
+    .replace(/ (?=[—–] )/g, NBSP)
+    .replace(/(?<!\p{L})(\p{Lu}\.) (?=\p{Lu})/gu, `$1${NBSP}`)
+    .replace(/(?<=\d) (?=\p{Ll}{1,2}(?!\p{L}))/gu, NBSP);
+  return lang === 'ru' ? glued.replace(/(?<![\p{L}\p{N}-])(\p{Script=Cyrillic}{1,2}\.?) (?=\S)/gu, `$1${NBSP}`) : glued;
+}
+
+const words = (s: string): string[] => s.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * True when `whole` says every word of `part` in the same order, with other words in between or not: the title
+ * "III место, направление IT — AQMOLA POWER 2024" already states the result "III место, IT".
+ */
+function mentions(whole: string, part: string): boolean {
+  const wanted = words(part);
+  let found = 0;
+  for (const word of words(whole)) if (word === wanted[found]) found++;
+  return wanted.length > 0 && found === wanted.length;
+}
+
+/**
+ * `text` without the parts (split by `separator`) that `known` already says; a closing "(…)" does not make
+ * a part new. "National Founder Cup · Шымкент" beside a title that names the cup → "Шымкент".
+ */
+function unsaid(text: string, separator: string, known: string): string {
+  return text
+    .split(separator)
+    .filter((part) => !mentions(known, part.replace(/\s*\([^()]*\)$/, '')))
+    .join(separator);
 }
 
 /* ------------------------------------------------------------------ projects */
@@ -204,8 +243,9 @@ export interface ProjectLine {
   id: string;
   name: string;
   tagline: string;
-  /** period ("2025–2026") or the short date ("05.2026") */
+  /** period ("сентябрь–ноябрь 2026") or the short date ("05.2026") */
   when: string;
+  /** what the result does not name already ("Шымкент" after "Финал National Founder Cup 2026") */
   event: string;
   /** result, or the status when there is no result yet */
   result: string;
@@ -214,15 +254,23 @@ export interface ProjectLine {
   href: string;
 }
 
+/**
+ * Longest period printed in the date column. A longer one is a note rather than a date range
+ * ("7–9 ноября 2026 — к онлайн-отбору; финал — 14 ноября"): the column prints the month instead.
+ */
+const PERIOD_MAX = 32;
+
 export function projectLine(p: Project, lang: Lang, site: URL): ProjectLine {
   const d = p.data;
+  const period = loc(d.period, lang);
+  const result = loc(d.result, lang) || loc(d.status, lang);
   return {
     id: p.id,
     name: d.name,
-    tagline: loc(d.tagline, lang),
-    when: loc(d.period, lang) || fmtDate(d.date, lang, 'short'),
-    event: loc(d.event, lang),
-    result: loc(d.result, lang) || loc(d.status, lang),
+    tagline: typeset(loc(d.tagline, lang), lang),
+    when: period && period.length <= PERIOD_MAX ? period : fmtDate(d.date, lang, 'short'),
+    event: typeset(unsaid(loc(d.event, lang), ', ', result), lang),
+    result: typeset(result, lang),
     stack: d.stack.slice(0, STACK_LIMIT),
     href: new URL(projectHref(p, lang), site).href,
   };
@@ -290,27 +338,28 @@ export interface AchievementLine {
   /** "05.2026", "2024", or "≈ 2024" when the document prints no date and the year is inferred */
   date: string;
   title: string;
-  /** event, or issuer when there is no event; empty when the title already names it */
+  /** where or from whom, as far as the title does not name it already */
   context: string;
   /** empty when the title already states it */
   result: string;
 }
 
-/** True when `part` is already said by `whole` — avoids "1 место на хакатоне · 1 место". */
-function mentions(whole: string, part: string): boolean {
-  return part !== '' && whole.toLocaleLowerCase().includes(part.toLocaleLowerCase());
-}
-
 export function achievementLine(a: Achievement, lang: Lang): AchievementLine {
   const title = loc(a.data.title, lang);
-  const context = loc(a.data.event, lang) || loc(a.data.issuer, lang);
   const result = loc(a.data.result, lang);
+  // The venue or the issuer, whichever says it more briefly. The title already says what the event was, and
+  // its official name (often 100+ characters) would repeat that at length: it is only a stand-in for both.
+  const places = [a.data.venue, a.data.issuer].map((v) => loc(v, lang)).filter(Boolean);
+  const [context = ''] = (places.length > 0 ? places : [loc(a.data.event, lang)])
+    .map((place) => unsaid(place, ' · ', title))
+    .filter(Boolean)
+    .sort((x, y) => x.length - y.length);
   return {
     id: a.id,
     date: fmtAchDate(a.data.date, a.data.dateApprox, lang, 'short'),
-    title,
-    context: mentions(title, context) ? '' : context,
-    result: mentions(title, result) ? '' : result,
+    title: typeset(title, lang),
+    context: typeset(context, lang),
+    result: mentions(title, result) ? '' : typeset(result, lang),
   };
 }
 
@@ -350,12 +399,12 @@ function safeDecode(url: string): string {
   }
 }
 
-/** Why a contact must stay off the page, or `undefined` when it may be printed. */
+/** Why a contact must stay off the page (said in Russian for the build log), or `undefined` when it may be printed. */
 export function privateContactReason(c: Contact): string | undefined {
   const url = safeDecode(c.url);
-  if (PRIVATE_KIND.test(c.kind)) return `its kind "${c.kind}" is a phone, a number-based messenger or an address`;
-  if (PRIVATE_URL.test(url)) return 'its URL dials or messages a phone number';
-  if (hasPhoneNumber(c.label) || hasPhoneNumber(url)) return 'its label or URL contains a phone number';
+  if (PRIVATE_KIND.test(c.kind)) return `тип «${c.kind}» — это телефон, мессенджер по номеру или адрес`;
+  if (PRIVATE_URL.test(url)) return 'ссылка звонит или пишет на номер телефона';
+  if (hasPhoneNumber(c.label) || hasPhoneNumber(url)) return 'в подписи или ссылке есть номер телефона';
   return undefined;
 }
 
@@ -369,7 +418,7 @@ export function publicContacts(profile: ProfileData): Contact[] {
       const reason = privateContactReason(c);
       if (reason && !reported.has(c.url + c.label)) {
         reported.add(c.url + c.label);
-        console.warn(`[resume] contact #${profile.contacts.indexOf(c) + 1} (${c.kind}) is left out: ${reason}.`);
+        console.warn(`[резюме] контакт №${profile.contacts.indexOf(c) + 1} (${c.kind}) не печатается: ${reason}.`);
       }
       return !reason;
     })
@@ -430,20 +479,22 @@ export function contactLabel(c: Contact, lang: Lang): string {
   return label;
 }
 
-/** Date the content was last updated (YYYY-MM-DD) — same rule as the site footer. */
-export function updatedOn(profile: ProfileData): string {
-  return profile.updated ?? new Date().toISOString().slice(0, 10);
+/** "Обновлено" date (YYYY-MM-DD): the build date, as in the site footer — the CV is rebuilt with every content change. */
+export function updatedOn(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 /**
- * `period` is a single string in the schema ("2023 — н.в.", "2024 — ..."): print an open end as
- * "н. в." / "present" in the reader's language.
+ * `period` is a single string in the schema ("2023 — н.в.", "2024 — ...", "— 2024"): print an open end
+ * ("н. в." / "present") and an open start ("до 2024" / "until 2024") in the reader's language.
  */
 const PRESENT_RE = /(?:по\s+)?(?:настоящее\s+время|н\.\s?в\.?)|\b(?:present|now|today)\b|(?<=[—–-]\s*)(?:\.{3}|…)\s*$/giu;
 const PRESENT: Record<Lang, string> = { ru: 'н. в.', en: 'present' };
+const UNTIL_RE = /^(?:\.{3}|…)?\s*[—–-]\s*(?=\d)/u;
+const UNTIL: Record<Lang, string> = { ru: 'до ', en: 'until ' };
 
 export function localizePeriod(period: string, lang: Lang): string {
-  return period.replace(PRESENT_RE, PRESENT[lang]);
+  return period.trim().replace(UNTIL_RE, UNTIL[lang]).replace(PRESENT_RE, PRESENT[lang]);
 }
 
 /** "https://gennadiy0041.github.io/en/" -> "gennadiy0041.github.io/en" */
@@ -463,7 +514,7 @@ export type HomeSubtitle = { phrases: string[] } | { intro: string };
 export function homeSubtitle(profile: ProfileData, lang: Lang): HomeSubtitle | undefined {
   const phrases = profile.typed[lang].map((s) => s.trim()).filter(Boolean);
   if (phrases.length > 0) return { phrases };
-  const intro = loc(profile.intro, lang);
+  const intro = typeset(loc(profile.intro, lang), lang);
   return intro ? { intro } : undefined;
 }
 

@@ -5,10 +5,12 @@
  * Base.astro puts into og:image.
  *
  * Text of unknown length is fitted, never cut mid-word:
- *   data-fit="<min px>"   the font shrinks 1px at a time until the text fits its box;
+ *   data-fit="<min px>"   the font shrinks 1px at a time until the text fits its box and the text
+ *                         column (.og-main) keeps some free height;
  *   data-fit-wrap="<px>"  …first only down to that size; if it still overflows, the element gets
- *                         [data-wrapped] (CSS allows one more line) and shrinks again from its full
- *                         size down to data-fit;
+ *                         [data-wrapped] (CSS allows more lines) and shrinks again from its wrapped
+ *                         size down to data-fit; if the column is still too full at that size, lines are
+ *                         given back one at a time;
  *   data-fit-drop="<sel>" …and if even that is not enough, trailing parts matching <sel> (the home
  *                         card's extra phrases) are removed one at a time, fitting again after each.
  * Text that still does not fit ends in an ellipsis (line clamp or text-overflow). The card marks
@@ -164,8 +166,16 @@ const eyebrow = card
 
 <script is:inline>
   (async () => {
+    /** The card's text column: fitted text may grow into its free height but leaves AIR px of it, so the
+        gaps above and below the text never close up (the column spreads its parts with space-between). */
+    const column = document.querySelector('.og-main');
+    const AIR = 32;
+    const crowded = () =>
+      !!column && column.clientHeight - Array.from(column.children, (c) => c.getBoundingClientRect().height).reduce((a, b) => a + b, 0) < AIR;
+    /** @param {Element} el */
+    const overflows = (el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
     /** @param {HTMLElement} el */
-    const fits = (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+    const fits = (el) => !overflows(el) && !(column?.contains(el) && crowded());
     /**
      * Shrinks the font 1px at a time down to `min`; true when the text fits.
      * @param {HTMLElement} el
@@ -182,22 +192,28 @@ const eyebrow = card
      */
     const fit = (el) => {
       el.style.fontSize = '';
+      el.style.removeProperty('-webkit-line-clamp');
       delete el.dataset.wrapped;
       const min = Number(el.dataset.fit);
       const wrapAt = el.dataset.fitWrap;
       if (wrapAt === undefined) return shrink(el, min);
       if (shrink(el, Number(wrapAt))) return true;
-      // the text would get too small: allow one more line at the full size, then shrink again
+      // the text would get too small: allow more lines (CSS [data-wrapped]), then shrink again
       el.style.fontSize = '';
       el.dataset.wrapped = '';
-      return shrink(el, min);
+      if (shrink(el, min)) return true;
+      // the column is still too full at the smallest size: give lines back (the last one ends in "…")
+      let lines = Number(getComputedStyle(el).getPropertyValue('-webkit-line-clamp'));
+      while (crowded() && lines > 1) el.style.setProperty('-webkit-line-clamp', String(--lines));
+      return fits(el);
     };
     try {
       // Measure with the real faces: load every declared face first (fonts.ready alone can resolve
       // before layout has requested any of them).
       await Promise.all(Array.from(document.fonts, (face) => face.load().catch(() => undefined)));
       await document.fonts.ready;
-      for (const el of document.querySelectorAll('[data-fit]')) {
+      // bottom up: the result chip and the event keep their size, the subtitle above takes the height left
+      for (const el of Array.from(document.querySelectorAll('[data-fit]')).reverse()) {
         if (!(el instanceof HTMLElement)) continue;
         const drop = el.dataset.fitDrop;
         // still too long at the smallest size: drop the last optional part (never the first) and refit
@@ -296,7 +312,7 @@ const eyebrow = card
   }
 
   /* home: phrases (or the intro) on one line, two once [data-wrapped]; project: "Name — tagline" on
-     two lines, three once [data-wrapped] (see the fitting script above) */
+     two lines, up to four smaller ones once [data-wrapped] (see the fitting script above) */
   .og-sub {
     margin: 30px 0 0;
     overflow: hidden;
@@ -315,7 +331,8 @@ const eyebrow = card
     -webkit-line-clamp: 2;
   }
   [data-og='project'] .og-sub[data-wrapped] {
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 4;
+    font-size: 26px;
   }
   .og-sub strong {
     font-family: var(--font-display), sans-serif;

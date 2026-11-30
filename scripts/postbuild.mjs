@@ -12,7 +12,7 @@
  * Checks:   a CV longer than two pages in its tightest layout, and a card whose text sticks out of its
  *           box or is squeezed out of sight, are failures; a CV that fits only with a tall gap before a
  *           page break, and card text shortened with an ellipsis, are warnings.
- * Any failure exits with code 1, so CI fails loudly.
+ * Any failure exits with code 1, so CI fails loudly. Messages are in Russian, like the other CLI tools.
  */
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -29,19 +29,17 @@ const RESUMES = [
 const MAX_PAGES = 2;
 /**
  * Layouts of [data-resume] in src/components/ResumeDoc.astro, in order of preference: regular type →
- * smaller type → shorter lists (RESUME_LIMITS.*.tight), first with every achievement group kept whole
- * under its heading, then with [data-split] (a group may continue in the next column). The first one
- * that fits on MAX_PAGES without a gap taller than MAX_GAP_MM at the foot of a page wins: a group kept
- * whole that does not fit at the bottom of page 1 moves on and leaves such a gap behind.
+ * smaller type → shorter lists (RESUME_LIMITS), first with every achievement group kept whole under its
+ * heading, then with [data-split] (a group may continue in the next column). The first one that fits on
+ * MAX_PAGES without a gap taller than MAX_GAP_MM at the foot of a page wins: a group kept whole that
+ * does not fit at the bottom of page 1 moves on and leaves such a gap behind.
  */
-const LAYOUTS = [
-  { density: 'normal', split: false },
-  { density: 'compact', split: false },
-  { density: 'tight', split: false },
-  { density: 'normal', split: true },
-  { density: 'compact', split: true },
-  { density: 'tight', split: true },
-];
+const LAYOUTS = [false, true].flatMap((split) => [
+  { density: 'normal', lists: 'full', split },
+  { density: 'compact', lists: 'full', split },
+  { density: 'compact', lists: 'medium', split },
+  { density: 'compact', lists: 'short', split },
+]);
 /**
  * A column that ends before the next group or entry (kept whole) leaves up to ~50 mm; a section that
  * jumped to the next page because its first group did not fit leaves 80 mm and more.
@@ -134,7 +132,7 @@ async function launchBrowser() {
     ...(process.env.CHROME_PATH ? [{ label: `CHROME_PATH (${process.env.CHROME_PATH})`, options: { executablePath: process.env.CHROME_PATH } }] : []),
     { label: 'Google Chrome', options: { channel: 'chrome' } },
     { label: 'Microsoft Edge', options: { channel: 'msedge' } },
-    { label: "Playwright's bundled Chromium", options: {} },
+    { label: 'Chromium из Playwright', options: {} },
   ];
   const failures = [];
   for (const { label, options } of candidates) {
@@ -144,12 +142,12 @@ async function launchBrowser() {
       const reason = String(err?.message ?? err).split('\n')[0];
       failures.push(`  - ${label}: ${reason}`);
       // an explicit setting that does not work should not be skipped silently
-      if (options.executablePath) console.warn(`postbuild: ${label} could not be started (${reason}), trying the next browser`);
+      if (options.executablePath) console.warn(`postbuild: ${label} не запускается (${reason}), пробую следующий браузер`);
     }
   }
   throw new Error(
-    `no Chromium-based browser could be started:\n${failures.join('\n')}\n` +
-      'Install Google Chrome or Microsoft Edge, or set CHROME_PATH to a Chrome/Chromium executable.',
+    `не удалось запустить ни один браузер на Chromium:\n${failures.join('\n')}\n` +
+      'Установите Google Chrome или Microsoft Edge либо укажите в CHROME_PATH путь к Chrome/Chromium.',
   );
 }
 
@@ -160,17 +158,17 @@ async function launchBrowser() {
 async function openPage(context, url) {
   const page = await context.newPage();
   const problems = [];
-  page.on('pageerror', (err) => problems.push(`script error: ${err.message}`));
+  page.on('pageerror', (err) => problems.push(`ошибка скрипта: ${err.message}`));
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return;
     const where = msg.location().url;
-    problems.push(`console: ${msg.text()}${where ? ` (${where})` : ''}`);
+    problems.push(`консоль: ${msg.text()}${where ? ` (${where})` : ''}`);
   });
-  page.on('requestfailed', (req) => problems.push(`request failed: ${req.url()} (${req.failure()?.errorText})`));
+  page.on('requestfailed', (req) => problems.push(`запрос не прошёл: ${req.url()} (${req.failure()?.errorText})`));
   page.on('response', (res) => res.status() >= 400 && problems.push(`HTTP ${res.status()}: ${res.url()}`));
   try {
     const response = await page.goto(url, { waitUntil: 'load' });
-    if (!response?.ok()) throw new Error(`HTTP ${response?.status() ?? 'no response'}`);
+    if (!response?.ok()) throw new Error(`HTTP ${response?.status() ?? 'нет ответа'}`);
     await page.evaluate(async () => {
       // Faces are split by unicode-range and load lazily: load them all so nothing prints in a fallback font.
       await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
@@ -184,7 +182,7 @@ async function openPage(context, url) {
               img.addEventListener('error', reject, { once: true });
             }).catch(() => undefined);
           }
-          if (!img.naturalWidth) throw new Error(`image did not load: ${img.currentSrc || img.src}`);
+          if (!img.naturalWidth) throw new Error(`картинка не загрузилась: ${img.currentSrc || img.src}`);
           await img.decode();
         }),
       );
@@ -192,7 +190,7 @@ async function openPage(context, url) {
     await page
       .waitForFunction(() => !document.documentElement.hasAttribute('data-render-pending'), null, { timeout: RENDER_TIMEOUT_MS })
       .catch(() => {
-        throw new Error(`still marked data-render-pending after ${RENDER_TIMEOUT_MS / 1000} s`);
+        throw new Error(`через ${RENDER_TIMEOUT_MS / 1000} с страница всё ещё помечена data-render-pending`);
       });
     if (problems.length > 0) throw new Error(problems.join('\n    '));
     return page;
@@ -242,21 +240,22 @@ async function measurePdf(pdf) {
   }
 }
 
-const describeLayout = ({ density, split }) => `${density}${split ? ', groups split' : ''}`;
+const describeLayout = ({ density, lists, split }) => `макет ${density}, списки ${lists}${split ? ', группы разбиты' : ''}`;
 
 async function printResume(context, origin, dist, { route, out }, warnings) {
   const page = await openPage(context, origin + route);
   try {
-    if (!(await page.$('[data-resume]'))) throw new Error(`${route}: no [data-resume] element`);
+    if (!(await page.$('[data-resume]'))) throw new Error(`${route}: нет элемента [data-resume]`);
     let chosen;
     let closest; // fits on MAX_PAGES, smallest gap
     let last;
     for (const layout of LAYOUTS) {
       await page.$$eval(
         '[data-resume]',
-        (roots, { density, split }) =>
+        (roots, { density, lists, split }) =>
           roots.forEach((el) => {
             el.setAttribute('data-density', density);
+            el.setAttribute('data-lists', lists);
             el.toggleAttribute('data-split', split);
           }),
         layout,
@@ -275,16 +274,16 @@ async function printResume(context, origin, dist, { route, out }, warnings) {
     if (!chosen) {
       await writeOutput(dist, out, last.pdf);
       throw new Error(
-        `${out}: ${last.pages} pages even in the tightest layout (max ${MAX_PAGES}) — shorten the long profile texts ` +
-          `(intro, experience) or lower RESUME_LIMITS in src/lib/resume.ts; the PDF is left in dist for a look`,
+        `${out}: ${last.pages} стр. даже в самом плотном макете (можно ${MAX_PAGES}) — сократите длинные тексты профиля ` +
+          `(intro, опыт) или уменьшите RESUME_LIMITS в src/lib/resume.ts; PDF оставлен в dist для просмотра`,
       );
     }
     if (chosen.gap > MAX_GAP_MM) {
-      warnings.push(`${out}: every layout that fits leaves a ${Math.round(chosen.gap)} mm gap before a page break`);
+      warnings.push(`${out}: во всех макетах, что помещаются, перед разрывом страницы остаётся ${Math.round(chosen.gap)} мм пустоты`);
     }
     await writeOutput(dist, out, chosen.pdf);
     const { pdf, pages, layout } = chosen;
-    return { file: out, bytes: pdf.length, note: `${pages} ${pages === 1 ? 'page' : 'pages'}, ${describeLayout(layout)}` };
+    return { file: out, bytes: pdf.length, note: `${pages} стр., ${describeLayout(layout)}` };
   } finally {
     await page.close();
   }
@@ -301,12 +300,12 @@ async function listCardKeys(dist) {
 async function compressCard(png) {
   if (png.length <= CARD_MAX_BYTES) return { data: png, ext: 'png', note: 'png' };
   const palette = await sharp(png).png({ palette: true, quality: 92, effort: 10, compressionLevel: 9 }).toBuffer();
-  if (palette.length <= CARD_MAX_BYTES) return { data: palette, ext: 'png', note: 'png, 256 colours' };
+  if (palette.length <= CARD_MAX_BYTES) return { data: palette, ext: 'png', note: 'png, 256 цветов' };
   for (const quality of [90, 85, 80, 75, 70]) {
     const jpeg = await sharp(png).jpeg({ quality, mozjpeg: true }).toBuffer();
     if (jpeg.length <= CARD_MAX_BYTES) return { data: jpeg, ext: 'jpg', note: `jpeg q${quality}` };
   }
-  throw new Error(`stays above ${CARD_MAX_BYTES / 1024} KB even as JPEG q70`);
+  throw new Error(`больше ${CARD_MAX_BYTES / 1024} КБ даже в JPEG q70`);
 }
 
 /** Base.astro links /og/<key>.png; when a card had to become a JPEG, point the built pages at it. */
@@ -333,9 +332,9 @@ async function retargetCard(dist, key) {
 function inspectCard() {
   const SLACK = 1; // px of sub-pixel rounding
   const card = document.querySelector('[data-og]');
-  if (!card) return { errors: ['no [data-og] element'], shortened: [] };
-  const quote = (el) => `"${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)}"`;
-  const name = (box) => (box === card ? 'the card' : `.${box.classList[0]}`);
+  if (!card) return { errors: ['нет элемента [data-og]'], shortened: [] };
+  const quote = (el) => `«${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)}»`;
+  const name = (box) => (box === card ? 'карточки' : `.${box.classList[0]}`);
   const hasOwnText = (el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim() !== '');
   /** Where the element's text is drawn, cut down by every clipping element from itself up to `box`. */
   const visibleText = (el, box) => {
@@ -352,10 +351,10 @@ function inspectCard() {
   };
   const outside = (r, b) =>
     [
-      r.left < b.left - SLACK && `left by ${Math.round(b.left - r.left)} px`,
-      r.right > b.right + SLACK && `right by ${Math.round(r.right - b.right)} px`,
-      r.top < b.top - SLACK && `top by ${Math.round(b.top - r.top)} px`,
-      r.bottom > b.bottom + SLACK && `bottom by ${Math.round(r.bottom - b.bottom)} px`,
+      r.left < b.left - SLACK && `слева на ${Math.round(b.left - r.left)} px`,
+      r.right > b.right + SLACK && `справа на ${Math.round(r.right - b.right)} px`,
+      r.top < b.top - SLACK && `сверху на ${Math.round(b.top - r.top)} px`,
+      r.bottom > b.bottom + SLACK && `снизу на ${Math.round(r.bottom - b.bottom)} px`,
     ]
       .filter(Boolean)
       .join(', ');
@@ -365,7 +364,7 @@ function inspectCard() {
   for (const box of card.querySelectorAll('[data-og-box]')) {
     const parent = box.parentElement.closest('[data-og-box]');
     const off = outside(box.getBoundingClientRect(), parent.getBoundingClientRect());
-    if (off) errors.push(`${name(box)} sticks out of ${name(parent)} (${off})`);
+    if (off) errors.push(`${name(box)} выходит за границы ${name(parent)} (${off})`);
   }
   for (const el of card.querySelectorAll('*')) {
     const fitted = el.matches('[data-fit]');
@@ -375,11 +374,11 @@ function inspectCard() {
     const box = el.parentElement.closest('[data-og-box]');
     const text = visibleText(el, box);
     if (text.right - text.left < 1 || text.bottom - text.top < 1) {
-      errors.push(`${quote(el)} is squeezed out of sight`);
+      errors.push(`${quote(el)} сжат до невидимости`);
       continue;
     }
     const off = outside(text, box.getBoundingClientRect());
-    if (off) errors.push(`${quote(el)} sticks out of ${name(box)} (${off})`);
+    if (off) errors.push(`${quote(el)} выходит за границы ${name(box)} (${off})`);
     if (fitted && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight)) shortened.push(quote(el));
   }
   return { errors, shortened };
@@ -392,12 +391,12 @@ async function shootCard(context, origin, dist, key, warnings) {
     const card = await compressCard(await page.screenshot({ type: 'png' }));
     const out = `og/${key}.${card.ext}`;
     await writeOutput(dist, out, card.data);
-    if (errors.length > 0) throw new Error(`${out}: ${errors.join('; ')} (the image is left in dist for a look)`);
-    for (const text of shortened) warnings.push(`${out}: shortened with an ellipsis: ${text}`);
+    if (errors.length > 0) throw new Error(`${out}: ${errors.join('; ')} (картинка оставлена в dist для просмотра)`);
+    for (const text of shortened) warnings.push(`${out}: текст сокращён многоточием: ${text}`);
     if (card.ext !== 'png') {
       await rm(path.join(dist, `og/${key}.png`), { force: true });
       await retargetCard(dist, key);
-      warnings.push(`${out}: PNG exceeded ${CARD_MAX_BYTES / 1024} KB, built pages now point og:image at the JPEG`);
+      warnings.push(`${out}: PNG больше ${CARD_MAX_BYTES / 1024} КБ — og:image собранных страниц теперь ведёт на JPEG`);
     }
     return { file: out, bytes: card.data.length, note: card.note };
   } finally {
@@ -442,18 +441,25 @@ async function removePrintSources(dist) {
 
 /* ------------------------------------------------------------------ main */
 
-const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
+const kb = (bytes) => `${(bytes / 1024).toFixed(1)} КБ`;
+
+function readOptions() {
+  try {
+    return parseArgs({ options: { dist: { type: 'string', default: './dist' } } }).values;
+  } catch (err) {
+    throw new Error(`неверные параметры (${err?.message ?? err})\nИспользование: node scripts/postbuild.mjs [--dist <папка сборки>]`);
+  }
+}
 
 async function main() {
-  const { values } = parseArgs({ options: { dist: { type: 'string', default: './dist' } } });
-  const dist = path.resolve(values.dist);
+  const dist = path.resolve(readOptions().dist);
   for (const { route } of RESUMES) {
     await stat(path.join(dist, route, 'index.html')).catch(() => {
-      throw new Error(`${path.join(dist, route, 'index.html')} is missing — run \`astro build\` first`);
+      throw new Error(`нет ${path.join(dist, route, 'index.html')} — сначала выполните \`astro build\``);
     });
   }
   const cardKeys = await listCardKeys(dist);
-  if (cardKeys.length === 0) throw new Error(`no cards in ${path.join(dist, CARD_ROUTE)} — run \`astro build\` first`);
+  if (cardKeys.length === 0) throw new Error(`в ${path.join(dist, CARD_ROUTE)} нет карточек — сначала выполните \`astro build\``);
 
   const server = await serve(dist);
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -464,7 +470,7 @@ async function main() {
   try {
     const launched = await launchBrowser();
     browser = launched.browser;
-    console.log(`postbuild: ${launched.label} ${browser.version()}, serving ${path.relative(process.cwd(), dist) || '.'} at ${origin}`);
+    console.log(`postbuild: ${launched.label} ${browser.version()}, раздаю ${path.relative(process.cwd(), dist) || '.'} на ${origin}`);
 
     const run = async (job) => {
       try {
@@ -488,14 +494,14 @@ async function main() {
 
   const width = Math.max(...results.map((r) => r.file.length));
   for (const r of results) console.log(`  ${r.file.padEnd(width)}  ${kb(r.bytes).padStart(9)}  ${r.note}`);
-  for (const w of warnings) console.warn(`  warning: ${w}`);
-  if (failures.length > 0) throw new Error(`${failures.length} file(s) not rendered:\n  ${failures.join('\n  ')}`);
+  for (const w of warnings) console.warn(`  внимание: ${w}`);
+  if (failures.length > 0) throw new Error(`не отрисовано файлов: ${failures.length}\n  ${failures.join('\n  ')}`);
 
   const orphans = await removePrintSources(dist);
-  console.log(`  removed print sources: ${PRINT_SOURCES.map((p) => `${p}/`).join(', ')} (+${orphans} asset(s) only they used)`);
+  console.log(`  удалены страницы-исходники: ${PRINT_SOURCES.map((p) => `${p}/`).join(', ')} (и ${orphans} файл(ов) _astro, нужных только им)`);
 }
 
 main().catch((err) => {
-  console.error(`postbuild failed: ${err?.message ?? err}`);
+  console.error(`postbuild: ошибка: ${err?.message ?? err}`);
   process.exitCode = 1;
 });

@@ -41,6 +41,24 @@ export function groupOf(a: Achievement): Group {
   return CATEGORY_GROUP[a.data.category] ?? 'other';
 }
 
+const CYRILLIC = /\p{Script=Cyrillic}/u;
+
+/**
+ * Skill items are written once for both languages, some as a pair: "Пожарная безопасность / Fire safety".
+ * The site and the CV print the half in the language of the page and keeps a "… + " lead-in that the English half leaves out
+ * ("LLM + правила / rules" → "LLM + правила" | "LLM + rules"). Anything else ("R / RStudio") stays as written.
+ */
+export function skillLabel(item: string, lang: Lang): string {
+  const cut = item.lastIndexOf(' / ');
+  if (cut < 0) return item;
+  const ru = item.slice(0, cut).trim();
+  const en = item.slice(cut + 3).trim();
+  if (!CYRILLIC.test(ru) || en === '' || CYRILLIC.test(en)) return item;
+  if (lang === 'ru') return ru;
+  const leadIn = /^\P{Script=Cyrillic}* \+ (?=\p{Script=Cyrillic})/u.exec(ru)?.[0] ?? '';
+  return en.startsWith(leadIn) ? en : leadIn + en;
+}
+
 export function projectHref(p: Project | string, lang: Lang): string {
   const id = typeof p === 'string' ? p : p.id;
   return localizePath(`/projects/${id}/`, lang);

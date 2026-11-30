@@ -1,6 +1,6 @@
 ---
 import SectionHead from '../SectionHead.astro';
-import { getProfile } from '../../lib/data';
+import { getProfile, skillLabel } from '../../lib/data';
 import { loc, useT, type Lang } from '../../i18n';
 
 interface Props {
@@ -26,7 +26,7 @@ const groups = profile.skills;
               </header>
               <ul class="mt-5 flex flex-wrap gap-1.5" role="list">
                 {g.items.map((s) => (
-                  <li class="skill-chip">{s}</li>
+                  <li class="skill-chip">{skillLabel(s, lang)}</li>
                 ))}
               </ul>
               {loc(g.evidence, lang) && <p class="mt-5 border-t border-[var(--line)] pt-4 text-[0.8rem] leading-relaxed text-[var(--text-mute)]">{loc(g.evidence, lang)}</p>}
