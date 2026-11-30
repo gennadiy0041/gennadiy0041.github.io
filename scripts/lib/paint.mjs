@@ -3,7 +3,7 @@
  * Drawing on page rasters.
  *
  * - Review images: candidate boxes outlined, numbered labels in margins beside the page
- *   (numbers = order in candidates.json).
+ *   (numbers = order in candidates.json), leaders pointing at the box's height from the margin.
  * - Redaction: solid #16181b boxes with slightly rounded corners, painted into the pixels.
  *   It is irreversible by construction: the published file is re-encoded from the painted
  *   raster, never blurred, never layered, and written without metadata.
@@ -125,8 +125,9 @@ export function radiusFor(raster, max, crop) {
 
 /**
  * Review image: every candidate outlined in its kind's colour on the page, its "#n kind" label in
- * a grey margin added on the left or the right (whichever is nearer), joined to the box by a thin
- * line. Labels never cover page content, so a missed row next to a candidate is never hidden.
+ * a grey margin added on the left or the right (whichever is nearer), with a thin leader that runs
+ * inside the margin to the page edge at the box's height and ends in a dot there. Neither labels
+ * nor leaders cross the page, so no text next to a candidate is hidden or struck through.
  * @param {string} pagePng
  * @param {{ n: number, kind: string, box: PageBox }[]} marks
  * @param {string} out
@@ -184,10 +185,13 @@ export async function writeReview(pagePng, marks, out) {
     const h = m.box.h * height;
     const lx = side === 'left' ? gutter - lw - Math.round(font * 0.6) : gutter + width + Math.round(font * 0.6);
     const fromX = side === 'left' ? lx + lw : lx;
-    const toX = side === 'left' ? x : x + w;
+    // the dot sits in the margin right at the page edge
+    const dot = stroke * 1.5;
+    const edgeX = side === 'left' ? gutter - dot : gutter + width + dot;
     outlines.push(
       `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="${stroke}"/>`,
-      `<line x1="${f1(fromX)}" y1="${f1(ly + lh / 2)}" x2="${f1(toX)}" y2="${f1(y + h / 2)}" stroke="${color}" stroke-opacity="0.75" stroke-width="${Math.max(1, Math.round(stroke / 2))}"/>`,
+      `<line x1="${f1(fromX)}" y1="${f1(ly + lh / 2)}" x2="${f1(edgeX)}" y2="${f1(y + h / 2)}" stroke="${color}" stroke-opacity="0.75" stroke-width="${Math.max(1, Math.round(stroke / 2))}"/>`,
+      `<circle cx="${f1(edgeX)}" cy="${f1(y + h / 2)}" r="${f1(dot)}" fill="${color}"/>`,
     );
     labels.push(
       `<rect x="${f1(lx)}" y="${f1(ly)}" width="${f1(lw)}" height="${f1(lh)}" rx="${f1(font * 0.2)}" fill="${color}"/>` +

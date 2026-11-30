@@ -11,8 +11,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { CONTENT_DIR, PRIVATE, ROOT, findSourceDir, inboxDirFor, manifestPathFor, usePrivateDir } from './lib/config.mjs';
-import { KINDS, KIND_LABEL, detectPage, detectPlain, detectQr, docHints, hintPages, mergeCandidates, pageRows, spanBox } from './lib/detect.mjs';
+import { CONTENT_DIR, PRIVATE, ROOT, findSourceDir, inboxDirFor, manifestPathFor, requirePrivateDirForTests, usePrivateDir } from './lib/config.mjs';
+import {
+  DETECT_VERSION,
+  KINDS,
+  KIND_LABEL,
+  detectPage,
+  detectPlain,
+  detectQr,
+  docHints,
+  hintPages,
+  maskReadings,
+  maskText,
+  mergeCandidates,
+  sharedValueSpans,
+  spanBox,
+} from './lib/detect.mjs';
 import { buildDraft } from './lib/draft.mjs';
 import { entryIds } from './lib/entries.mjs';
 import { isTurn } from './lib/geometry.mjs';
@@ -23,12 +37,16 @@ import { hashFile, indexSources, loadSourcesMap, rememberPages, saveSourcesMap, 
 import {
   REASONS,
   REASON_LABEL,
+  addNote,
   applyDecision,
   describeItems,
   formatPages,
+  ledgerNotes,
   loadLedger,
   loadManifest,
+  manifestIssues,
   newRecord,
+  pagesLabel,
   parsePages,
   saveLedger,
   saveManifest,
@@ -38,11 +56,9 @@ import { UserError, color, createLimiter, displayPath, parseCli, plural, readJso
 /**
  * Bump when page rendering or OCR changes: cached page-*.png / text-*.json / ocr-*.json are then
  * redone. v2: text direction of the PDF text layer, OCR of small pages from a 2× copy, OCR of
- * sideways pages from a turned copy.
+ * sideways pages from a turned copy. v3: pages with few real words are read turned as well.
  */
-const RENDER_VERSION = 2;
-/** Written into candidates.json so old results can be told apart. */
-const DETECT_VERSION = 3;
+const RENDER_VERSION = 3;
 const REVIEW_DPI = 150;
 const REVIEW_MAX_SIDE = 2400;
 /** redacted-<n>.webp previews use the same size/quality as published images. */
@@ -62,16 +78,17 @@ const HELP = `npm run sync — новые файлы из папки ачиво�
   npm run sync                             обработать новые файлы и добавить их в манифест (pending)
   npm run sync -- --scan-only [--all]      то же без записи в манифест; --all — и уже известные файлы
   npm run sync -- --only <sha12|путь>      только этот файл (можно повторять); --force — заново рендер и OCR
-  npm run sync -- --status [--json]        все источники: статус в манифесте и путь на этом ПК
+  npm run sync -- --status [--json]        все источники: статус в манифесте, путь на этом ПК, противоречия
   npm run sync -- --link <sha12|путь> --entry <id> [--pages 1-2] [--note "…"]
   npm run sync -- --hide <sha12|путь> --reason <код> [--pages 3] [--note "…"]
   npm run sync -- --forget <sha12|путь>    убрать файл из манифеста (следующий sync снова сочтёт его новым)
   npm run sync -- --boxes <sha12|путь> [--page N] [--grep "текст"]
-                                           строки страницы с координатами 0..1 — готовые пункты redact
+                                           строки страницы (личное замаскировано) с координатами 0..1;
+                                           с --grep — готовые пункты redact для найденного текста
 
 Коды --reason: ${REASONS.join(', ')}
---note пишется только в приватный .private/ledger.json.
-Для тестов: --manifest <файл>  --content-dir <папка>  --source <папка ачивок>  --private-dir <вместо .private>
+--note пишется только в приватный .private/ledger.json (--forget заметки не удаляет).
+Для тестов (только вместе с --private-dir <вместо .private>): --manifest <файл>  --content-dir <папка>  --source <папка ачивок>
 Папка ачивок: $ACHIEVEMENTS_DIR или первая C:/Dad/*chievements. Порядок работы: docs/SYNC.md`;
 
 /** Options each command accepts (anything else is an error, so typos do not silently do nothing). */
@@ -107,7 +124,8 @@ const COMMON = ['help', 'manifest', 'content-dir', 'source', 'private-dir'];
  * @property {import('./lib/detect.mjs').Finding[]} findings
  * @property {import('./lib/detect.mjs').DocHint[]} hints
  * @property {Map<number, Turn>} rotations pages that read upright only after a clockwise turn
- * @property {string[]} warnings
+ * @property {Map<number, string>} ocrErrors pages OCR could not read in this run → why (recorded as
+ *   `ocrMissing` in candidates.json; media does not publish them)
  * @property {boolean} reused page images and OCR came from an earlier run
  * @property {number} seconds
  */
@@ -161,6 +179,7 @@ runMain(async () => {
   const command = commands[0] ?? 'sync';
   const stray = given.filter((k) => !COMMON.includes(k) && k !== command && !ALLOWED[command].includes(k));
   if (stray.length) throw new UserError(`--${stray[0]} не подходит к ${command === 'sync' ? 'обработке' : `--${command}`}. Справка: ${HELP_HINT}`);
+  requirePrivateDirForTests(o, ['manifest', 'content-dir', 'source']);
 
   if (o['private-dir']) usePrivateDir(o['private-dir']);
   const contentDir = path.resolve(o['content-dir'] ?? CONTENT_DIR);
@@ -222,6 +241,15 @@ async function cmdSync(ctx, opts) {
   }
   console.log(`Обрабатываю ${queue.length} ${plural(queue.length, 'файл', 'файла', 'файлов')}${opts.scanOnly ? ' (манифест не трогаю)' : ''}…`);
 
+  /**
+   * Pages OCR could not read that may still be published (a hidden page needs no OCR).
+   * @param {Processed} r
+   */
+  const unread = (r) => {
+    const rec = manifest.files[r.src.sha256];
+    const hidden = new Set(rec ? rec.items.filter((it) => it.status === 'hidden').flatMap((it) => [...parsePages(it.pages, rec.pages)]) : []);
+    return [...r.ocrErrors.keys()].filter((p) => !hidden.has(p));
+  };
   const ocrLimit = createLimiter(OCR_CONCURRENCY);
   const fileLimit = createLimiter(FILE_CONCURRENCY);
   let done = 0;
@@ -241,7 +269,13 @@ async function cmdSync(ctx, opts) {
         done++;
         const head = color.dim(`[${String(done).padStart(width)}/${queue.length}]`);
         if ('error' in r) console.log(`${head} ${color.red('✗')} ${short(src.sha256)} ${src.rel} — ${r.error.split('\n')[0]}`);
-        else console.log(`${head} ${color.green('✓')} ${short(src.sha256)} · ${r.pages} стр. · ${kindsLine(r) || 'чисто'} ${color.dim(`· ${r.seconds.toFixed(1)} с${r.reused ? ' (OCR из кэша)' : ''}`)}`);
+        else {
+          const blocked = unread(r).length > 0;
+          const ocrNote = r.ocrErrors.size ? `без OCR: стр. ${[...r.ocrErrors.keys()].join(', ')}` : '';
+          const what = [kindsLine(r), ocrNote && (blocked ? color.red(ocrNote) : color.dim(ocrNote))].filter(Boolean).join(' · ') || 'чисто';
+          const cached = r.reused ? (r.ocrErrors.size ? ' (превью из кэша)' : ' (OCR из кэша)') : '';
+          console.log(`${head} ${blocked ? color.red('✗') : color.green('✓')} ${short(src.sha256)} · ${r.pages} стр. · ${what} ${color.dim(`· ${r.seconds.toFixed(1)} с${cached}`)}`);
+        }
         return r;
       }),
     ),
@@ -251,11 +285,16 @@ async function cmdSync(ctx, opts) {
   const failed = /** @type {Failed[]} */ (results.filter((r) => 'error' in r));
   rememberPages(new Map(ok.map((r) => [r.src.sha256, r.pages])));
   let added = 0;
+  let held = 0;
   if (!opts.scanOnly) {
     for (const r of ok) {
       if (manifest.files[r.src.sha256]) continue;
-      manifest.files[r.src.sha256] = newRecord(r.src.ext, r.pages);
-      added++;
+      // a file with an unread page is not scanned yet: it stays new, so the next sync retries its OCR
+      if (r.ocrErrors.size) held++;
+      else {
+        manifest.files[r.src.sha256] = newRecord(r.src.ext, r.pages);
+        added++;
+      }
     }
     if (added) saveManifest(ctx.manifestFile, manifest);
   }
@@ -272,32 +311,68 @@ async function cmdSync(ctx, opts) {
       console.log(color.cyan(`      → ${where ? `${where}: ` : ''}${h.text} (если скрываем: --reason ${h.reason})`));
     }
     for (const line of rotationLines(r.rotations, r.pages)) console.log(color.cyan(`      ↻ ${line}`));
-    for (const w of r.warnings) console.log(color.yellow(`      ! ${w}`));
   }
+  // a file that cannot be opened stays "new" until it is hidden; once every page is hidden its error is only a note
+  const hiddenAll = (/** @type {string} */ sha) => Boolean(manifest.files[sha]?.items.length && manifest.files[sha].items.every((it) => it.status === 'hidden'));
+  const blocking = failed.filter((f) => !hiddenAll(f.src.sha256));
   for (const f of failed) {
-    console.log(color.red(`  ✗ ${short(f.src.sha256)} ${f.src.rel}: ${f.error.split('\n')[0]}`));
+    const line = `  ✗ ${short(f.src.sha256)} ${f.src.rel}: ${f.error.split('\n')[0]}`;
+    if (!blocking.includes(f)) {
+      console.log(color.dim(`${line} (скрыт в манифесте — не мешает)`));
+      continue;
+    }
+    console.log(color.red(line));
     console.log(color.dim(`      если файл не нужен (есть читаемая копия и т.п.): npm run sync -- --hide ${short(f.src.sha256)} --reason <код> --note "…"`));
+  }
+  // pages OCR could not read: the same, page by page
+  const noOcr = ok.filter((r) => r.ocrErrors.size);
+  const noOcrBlocking = noOcr.filter((r) => unread(r).length);
+  for (const r of noOcr) {
+    const line = `  ✗ ${short(r.src.sha256)} ${r.src.rel}: OCR не выполнен — ${ocrErrorLine(r.ocrErrors)}`;
+    if (!noOcrBlocking.includes(r)) {
+      console.log(color.dim(`${line} (эти страницы скрыты в манифесте — не мешает)`));
+      continue;
+    }
+    const retry = manifest.files[r.src.sha256] ? '' : 'в манифест не записан, следующий npm run sync повторит OCR; ';
+    console.log(color.red(line));
+    console.log(color.dim(`      кандидаты неполные, media такие страницы не рисует; ${retry}повторить сейчас: npm run sync -- --only ${short(r.src.sha256)}`));
   }
   printUnsupported(scan.unsupported);
 
+  const errors = blocking.length + noOcrBlocking.length;
+  const quiet = failed.length - blocking.length + noOcr.length - noOcrBlocking.length;
   const pages = ok.reduce((s, r) => s + r.pages, 0);
   const totals = KINDS.map((k) => [k, ok.reduce((s, r) => s + r.candidates.filter((c) => c.kind === k).length, 0)]).filter(([, n]) => n);
   const secs = Math.round((Date.now() - started) / 1000);
   console.log('');
   console.log(
-    `Обработано: ${ok.length} ${plural(ok.length, 'файл', 'файла', 'файлов')}, ${pages} стр., ошибок: ${failed.length} · ${Math.floor(secs / 60)} мин ${secs % 60} с`,
+    `Обработано: ${ok.length} ${plural(ok.length, 'файл', 'файла', 'файлов')}, ${pages} стр., ошибок: ${errors}${quiet ? ` (+${quiet} в скрытом — не в счёт)` : ''} · ${Math.floor(secs / 60)} мин ${secs % 60} с`,
   );
   console.log(`Кандидаты на закраску: ${totals.length ? totals.map(([k, n]) => `${KIND_LABEL[/** @type {import('./lib/detect.mjs').Kind} */ (k)]} ${n}`).join(' · ') : 'нет'}`);
   if (opts.scanOnly) console.log(color.dim('Манифест не менялся (--scan-only).'));
-  else if (added) console.log(`В манифест добавлено как pending: ${added}.`);
+  else {
+    if (added) console.log(`В манифест добавлено как pending: ${added}.`);
+    if (held) console.log(color.yellow(`Не записано в манифест, пока OCR не прочитает все страницы: ${held} — следующий npm run sync повторит.`));
+  }
   console.log('');
   console.log(color.bold('Дальше:'));
   console.log('  1. Для каждой папки инбокса посмотри page-*.png и review-*.png (Read) и реши: публикуем или скрываем.');
   console.log('  2. Скрыть: npm run sync -- --hide <sha12> --reason <код> [--pages …] [--note "…"]');
-  console.log('  3. Публикуем: draft.md → content/achievements/<id>.md (факты только из документа, RU+EN), проверь redact;');
-  console.log('     npm run media -- --id <id> → посмотри content/achievements/media/<id>.webp → npm run sync -- --link <sha12> --entry <id>');
-  console.log('  4. npm run build → git commit & push → проверь Actions и живой сайт. Подробно: docs/SYNC.md');
-  return failed.length ? 1 : 0;
+  console.log('  3. Публикуем: content/achievements/<id>.md по полям draft.md, без его комментариев (факты только из документа, RU+EN);');
+  console.log('     redact → npm run media -- --id <id> → посмотри content/achievements/media/<id>.webp → npm run sync -- --link <sha12> --entry <id>');
+  console.log('  4. npm run media -- --check → npm run build → git add <файлы поимённо> → commit & push → Actions и живой сайт. Подробно: docs/SYNC.md');
+  return errors ? 1 : 0;
+}
+
+/**
+ * "стр. 1, 3: OCR не уложился в 60 с; стр. 2: …" — pages grouped by the same error.
+ * @param {Map<number, string>} errors
+ */
+function ocrErrorLine(errors) {
+  /** @type {Map<string, number[]>} */
+  const byError = new Map();
+  for (const [page, error] of errors) byError.set(error, [...(byError.get(error) ?? []), page]);
+  return [...byError].map(([error, pages]) => `стр. ${pages.join(', ')}: ${error}`).join('; ');
 }
 
 /**
@@ -393,20 +468,23 @@ async function processSource(src, opts) {
     writeJson(path.join(dir, 'meta.json'), meta);
   }
 
-  /** @type {string[]} */
-  const warnings = [];
+  /** @type {Map<number, string>} */
+  const ocrErrors = new Map();
   if (ocrAvailable()) {
-    await Promise.all(
+    // pages read in an earlier run keep their ocr-<n>.json; a page that failed then has none and is retried
+    const reads = await Promise.all(
       meta.sizes.map(async (_, i) => {
         const out = inboxFile(dir, 'ocr', i + 1, 'json');
-        if (fs.existsSync(out)) return;
+        if (fs.existsSync(out)) return null;
         const layer = readJson(inboxFile(dir, 'text', i + 1, 'json'), /** @type {TextPage | null} */ (null));
         // a page whose PDF text layer has the text needs no reading from turned copies
         const r = await ocrPage(inboxFile(dir, 'page', i + 1, 'png'), out, { limit: opts.ocrLimit, turns: textChars(layer) < TEXT_LAYER_MIN_CHARS });
-        if (!r.ok) warnings.push(`стр. ${i + 1}: ${r.error}`);
+        return r.ok ? null : /** @type {const} */ ([i + 1, r.error]);
       }),
     );
+    for (const failed of reads) if (failed) ocrErrors.set(...failed);
   }
+  const ocrMissing = [...ocrErrors.keys()];
 
   /** @type {import('./lib/detect.mjs').Candidate[]} */
   const found = [];
@@ -424,12 +502,15 @@ async function processSource(src, opts) {
     const fromOcr = ocr ? detectPage(ocr, n, 'ocr') : null;
     const fromLayer = layer ? detectPage(layer, n, 'textlayer') : null;
     found.push(...(fromOcr?.candidates ?? []), ...(fromLayer?.candidates ?? []), ...(await detectQr(await readRaster(inboxFile(dir, 'page', n, 'png')), n)));
+    // each reading's text also masks the values the other one found
+    const [ocrLines, layerLines] = maskReadings([fromOcr, fromLayer]);
     const layerChars = textChars(layer);
     const useLayer = Boolean(fromLayer) && layerChars >= TEXT_LAYER_MIN_CHARS;
-    if (fromLayer && useLayer) texts.push({ page: n, from: 'textlayer', lines: fromLayer.masked });
+    if (useLayer) texts.push({ page: n, from: 'textlayer', lines: layerLines });
     // certificates often have only the filled-in fields as text and the wording baked into a picture
-    if (!useLayer || textChars(ocr) > layerChars * OCR_EXTRA_TEXT) texts.push({ page: n, from: 'ocr', lines: fromOcr?.masked ?? [] });
-    for (const r of [fromOcr, fromLayer]) if (r) allTexts.push({ page: n, lines: r.masked });
+    if (!useLayer || textChars(ocr) > layerChars * OCR_EXTRA_TEXT) texts.push({ page: n, from: 'ocr', lines: ocrLines });
+    if (fromOcr) allTexts.push({ page: n, lines: ocrLines });
+    if (fromLayer) allTexts.push({ page: n, lines: layerLines });
     const turn = (useLayer ? layer : ocr)?.rotation;
     if (isTurn(turn) && turn) rotations.set(n, turn);
   }
@@ -447,6 +528,8 @@ async function processSource(src, opts) {
     pages: meta.pages,
     generated: new Date().toISOString(),
     rotations: Object.fromEntries(rotations),
+    // pages without OCR: their candidates miss whatever OCR would have found, so media does not publish them
+    ocrMissing,
     candidates,
     findings,
     hints,
@@ -463,9 +546,9 @@ async function processSource(src, opts) {
   }
   fs.writeFileSync(
     path.join(dir, 'draft.md'),
-    buildDraft({ sha256: src.sha256, ext: src.ext, pages: meta.pages, candidates, findings, texts, pictures: office?.pictures ?? 0, hints, rotations }),
+    buildDraft({ sha256: src.sha256, ext: src.ext, pages: meta.pages, candidates, findings, texts, pictures: office?.pictures ?? 0, hints, rotations, ocrMissing }),
   );
-  return { src, dir, pages: meta.pages, candidates, findings, hints, rotations, warnings, reused, seconds: (Date.now() - t0) / 1000 };
+  return { src, dir, pages: meta.pages, candidates, findings, hints, rotations, ocrErrors, reused, seconds: (Date.now() - t0) / 1000 };
 }
 
 // ── status ────────────────────────────────────────────────────────────────────────────────
@@ -482,8 +565,24 @@ async function processSource(src, opts) {
  * @property {string | null} rel path inside the achievements folder (null: not on this PC)
  * @property {string[]} also other copies
  * @property {string | null} inbox
- * @property {string | null} note last private note
+ * @property {string | null} note the latest private note (see noteLine)
  */
+
+/** Longest note shown in the --status table (the whole text is in .private/ledger.json and in --json). */
+const NOTE_MAX = 90;
+
+/**
+ * The note --status shows for a source: the latest `--note`, else the first page-keyed note of
+ * the first import (with how many more there are).
+ * @param {import('./lib/store.mjs').LedgerRecord | undefined} rec
+ */
+function noteLine(rec) {
+  const notes = ledgerNotes(rec);
+  if (!notes.length) return null;
+  const own = notes.filter((n) => n.date);
+  const text = own.length ? (own.at(-1)?.text ?? '') : `${notes[0].text}${notes.length > 1 ? ` (+${notes.length - 1})` : ''}`;
+  return text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX - 1)}…` : text;
+}
 
 /**
  * @param {Ctx} ctx
@@ -520,7 +619,7 @@ async function cmdStatus(ctx, asJson) {
       rel: s.rel,
       also: s.also.map((a) => a.rel),
       inbox: meta ? rel(inboxDirFor(s.sha256)) : null,
-      note: ledger[s.sha256]?.notes.at(-1)?.text ?? null,
+      note: noteLine(ledger[s.sha256]),
     });
   }
   for (const [sha, rec] of Object.entries(manifest.files)) {
@@ -536,14 +635,16 @@ async function cmdStatus(ctx, asJson) {
       rel: null,
       also: [],
       inbox: null,
-      note: ledger[sha]?.notes.at(-1)?.text ?? null,
+      note: noteLine(ledger[sha]),
     });
   }
   rememberPages(counted);
   const brokenLinks = rows.flatMap((r) => r.items.filter((it) => it.status === 'entry' && it.entry && !entries.has(it.entry)).map((it) => `${r.sha12} → ${it.entry}`));
+  const issues = manifestIssues(manifest);
 
   if (asJson) {
-    console.log(JSON.stringify({ sourceDir, manifest: ctx.manifestFile, sources: rows, brokenLinks }, null, 2));
+    const notes = Object.fromEntries(rows.map((r) => [r.sha256, ledgerNotes(ledger[r.sha256])]).filter(([, n]) => n.length));
+    console.log(JSON.stringify({ sourceDir, manifest: ctx.manifestFile, sources: rows, brokenLinks, issues, notes }, null, 2));
     return 0;
   }
   console.log(`${color.bold('Папка ачивок:')} ${sourceDir}`);
@@ -559,6 +660,10 @@ async function cmdStatus(ctx, asJson) {
     `Всего: ${rows.length} · на сайте: ${count((r) => r.items.some((it) => it.status === 'entry'))} · ждут решения: ${count((r) => r.items.some((it) => it.status === 'pending'))} · скрыты: ${count((r) => r.items.length > 0 && r.items.every((it) => it.status === 'hidden'))} · новых: ${count((r) => r.state === 'new')} · нет в папке: ${count((r) => r.state === 'missing')}`,
   );
   for (const b of brokenLinks) console.log(color.red(`! в манифесте ссылка на несуществующую запись: ${b}`));
+  for (const issue of issues) {
+    console.log(color.red(`! ${short(issue.sha256)} ${issue.text} — так не бывает, реши ${issue.fix.length > 1 ? 'одной из команд' : 'командой'}:`));
+    for (const f of issue.fix) console.log(color.dim(`    ${f}`));
+  }
   return 0;
 }
 
@@ -575,13 +680,15 @@ async function cmdDecide(ctx, target, d) {
   const sha = resolveSha(ctx, target, manifest);
   if (d.status === 'entry') {
     const id = /** @type {string} */ (d.entry);
-    const file = path.join(ctx.contentDir, 'achievements', `${id}.md`);
-    if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(id) || !fs.existsSync(file)) {
-      throw new UserError(`Нет записи ${rel(file)} — сначала создай её, потом --link.`);
+    // exact, case-sensitive match: Windows would accept "TEST-A.md" for test-a.md, the site would not
+    if (!entryIds(path.join(ctx.contentDir, 'achievements')).includes(id)) {
+      throw new UserError(`Нет записи ${rel(path.join(ctx.contentDir, 'achievements', `${id}.md`))} (id — точно как имя файла, с учётом регистра) — сначала создай её, потом --link.`);
     }
   } else if (!REASONS.includes(/** @type {import('./lib/store.mjs').Reason} */ (d.reason))) {
     throw new UserError(`Неизвестная причина «${d.reason}». Можно: ${REASONS.join(', ')}.`);
   }
+  // read the ledger before anything is written: a broken ledger must not leave a half-applied decision
+  const ledger = d.note ? loadLedger() : null;
 
   let rec = manifest.files[sha];
   if (!rec) {
@@ -596,29 +703,29 @@ async function cmdDecide(ctx, target, d) {
     ...(d.entry ? { entry: d.entry } : {}),
     ...(d.reason ? { reason: /** @type {import('./lib/store.mjs').Reason} */ (d.reason) } : {}),
   });
-  saveManifest(ctx.manifestFile, manifest);
-
-  if (d.note) {
-    const ledger = loadLedger();
-    (ledger[sha] ??= { notes: [] }).notes.push({
+  if (ledger && d.note) {
+    addNote(ledger, sha, {
       date: today(),
       pages: formatPages(pages, rec.pages),
       status: d.status,
       ...(d.entry ? { entry: d.entry } : {}),
-      ...(d.reason ? { reason: /** @type {import('./lib/store.mjs').Reason} */ (d.reason) } : {}),
+      ...(d.reason ? { reason: d.reason } : {}),
       text: d.note,
     });
-    saveLedger(ledger);
   }
+  saveManifest(ctx.manifestFile, manifest);
+  if (ledger) saveLedger(ledger);
+
   const what = d.status === 'entry' ? `→ ${d.entry}` : `скрыто (${REASON_LABEL[/** @type {import('./lib/store.mjs').Reason} */ (d.reason)]})`;
-  console.log(`${color.green('✓')} ${short(sha)}: ${pages.size === rec.pages ? 'все страницы' : `стр. ${formatPages(pages, rec.pages)}`} ${what}`);
+  console.log(`${color.green('✓')} ${short(sha)}: ${pagesLabel(pages, rec.pages)} ${what}`);
   for (const w of warnings) console.log(color.yellow(`  ! ${w}`));
   console.log(color.dim(`  сейчас: ${describeItems(rec)}${d.note ? ` · заметка в ${rel(PRIVATE.ledger)}` : ''}`));
   return 0;
 }
 
 /**
- * --forget: drops a source from the manifest (and its private notes); the next sync sees it as new.
+ * --forget: drops a source from the manifest; the next sync sees it as new. Its private notes
+ * stay in the ledger (history of decisions).
  * @param {Ctx} ctx
  * @param {string} target
  */
@@ -629,12 +736,9 @@ function cmdForget(ctx, target) {
   const was = describeItems(manifest.files[sha]);
   delete manifest.files[sha];
   saveManifest(ctx.manifestFile, manifest);
-  const ledger = loadLedger();
-  if (ledger[sha]) {
-    delete ledger[sha];
-    saveLedger(ledger);
-  }
+  const kept = ledgerNotes(loadLedger()[sha]).length;
   console.log(`${color.green('✓')} ${short(sha)} убран из манифеста (было: ${was}). Следующий npm run sync обработает его как новый.`);
+  if (kept) console.log(color.dim(`  заметки (${kept}) остались в ${rel(PRIVATE.ledger)}.`));
   return 0;
 }
 
@@ -703,7 +807,11 @@ function inboxShas() {
 
 /**
  * Prints rows of a page (text layer and OCR) with page-relative boxes; with --grep prints
- * ready-to-paste `redact:` items for the matched text. Console only — text stays private.
+ * ready-to-paste `redact:` items for the matched text. Row text is always shown masked (as in
+ * draft.md: what either reading of the page found) and never on a paste-ready line: those lines
+ * end up in the public entry, and YAML comments are public too. --grep matches the raw text, so a
+ * value seen on page-N.png can be searched, and the searched text is masked in the output as well
+ * — it is usually the very value to hide, and the detector may not know it.
  * @param {Ctx} ctx
  * @param {string} target
  * @param {string | undefined} pageOpt
@@ -717,34 +825,48 @@ function cmdBoxes(ctx, target, pageOpt, grep) {
   const total = meta.sizes.length;
   const pages = pageOpt ? [Number(pageOpt)] : meta.sizes.map((_, i) => i + 1);
   if (pages.some((p) => !Number.isInteger(p) || p < 1 || p > total)) throw new UserError(`Страницы ${pageOpt} нет (всего ${total}).`);
+  if (grep !== undefined && !grep.trim()) throw new UserError('--grep: нужен текст для поиска.');
   const needle = grep?.toLowerCase();
   const fmt = (/** @type {{ x: number, y: number, w: number, h: number }} */ b) => `x: ${b.x}, y: ${b.y}, w: ${b.w}, h: ${b.h}`;
   let hits = 0;
   for (const n of pages) {
-    for (const [label, kind] of /** @type {const} */ ([
+    if (ocrAvailable() && !fs.existsSync(inboxFile(dir, 'ocr', n, 'json'))) {
+      console.log(color.yellow(`стр. ${n}: OCR не выполнен — строк из OCR нет. Повтори: npm run sync -- --only ${short(sha)}`));
+    }
+    const readings = /** @type {const} */ ([
       ['текстовый слой', 'text'],
       ['OCR', 'ocr'],
-    ])) {
+    ]).flatMap(([label, kind]) => {
       const tp = readJson(inboxFile(dir, kind, n, 'json'), /** @type {TextPage | null} */ (null));
-      if (!tp) continue;
       // rows of a sideways page are read upright; boxes are always on the unturned page (as redact wants)
-      const { rows, toPage } = pageRows(tp, kind === 'text' ? 'textlayer' : 'ocr');
-      console.log(color.bold(`стр. ${n} · ${label}${tp.rotation ? ` · текст повёрнут, в записи rotate: ${tp.rotation}` : ''}`));
-      for (const row of rows) {
+      return tp ? [{ label, rotation: tp.rotation, ...detectPage(tp, n, kind === 'text' ? 'textlayer' : 'ocr') }] : [];
+    });
+    // a value one reading found is masked in the other reading's rows as well
+    const shared = sharedValueSpans(readings);
+    readings.forEach(({ label, rotation, rows, spans, toPage }, k) => {
+      console.log(color.bold(`стр. ${n} · ${label}${rotation ? ` · текст повёрнут, в записи rotate: ${rotation}` : ''}`));
+      rows.forEach((row, r) => {
+        const known = [...spans[r], ...shared[k][r]];
         if (!needle) {
-          console.log(`  { ${fmt(toPage(row.box))} }  ${row.text}`);
-          continue;
+          console.log(`  { ${fmt(toPage(row.box))} }  ${maskText(row, known)}`);
+          return;
         }
+        /** @type {import('./lib/detect.mjs').Span[]} */
+        const found = [];
         const lower = row.text.toLowerCase();
         for (let i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, i + needle.length)) {
           const box = spanBox(row, i, i + needle.length);
           if (!box) continue;
-          hits++;
-          console.log(`  - { page: ${n}, ${fmt(toPage(box))}, kind: private }  # ${row.text}`);
+          found.push({ start: i, end: i + needle.length, kind: 'doc-number', masked: 'искомое', confidence: 1 });
+          console.log(`  - { page: ${n}, ${fmt(toPage(box))}, kind: private }`);
         }
-      }
-    }
+        if (!found.length) return;
+        hits += found.length;
+        console.log(color.dim(`      ↑ в строке: ${maskText(row, [...known, ...found])}`));
+      });
+    });
   }
-  if (needle && !hits) console.log(color.yellow(`«${grep}» не найдено. Без --grep видно все строки с координатами.`));
+  if (needle && hits) console.log(color.dim('В запись копируй только строки «- { … }» (строки «↑ в строке» — для тебя, в redact их нет).'));
+  if (needle && !hits) console.log(color.yellow('Не найдено. Без --grep видно все строки с координатами (личное в них замаскировано).'));
   return 0;
 }

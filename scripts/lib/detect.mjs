@@ -16,7 +16,14 @@ import sharp from 'sharp';
 import { isTurn, turnBox, turnedSize, undoTurn } from './geometry.mjs';
 
 /** jsqr is CommonJS: Node's default import is module.exports, which carries the decoder as `.default`. */
-const jsQR = jsqr.default;
+const jsQR = /** @type {{ default: typeof jsqr }} */ (/** @type {unknown} */ (jsqr)).default;
+
+/**
+ * Written into candidates.json; `npm run media` treats older results as stale. v4: German address
+ * labels, an address value right of / under its label, phone numbers under their label, wider
+ * transcript continuation, fewer false document numbers (OCR'd Cyrillic words, date ranges).
+ */
+export const DETECT_VERSION = 4;
 
 /** @typedef {'qr' | 'iin' | 'phone' | 'email' | 'birth-date' | 'doc-number' | 'address' | 'grade'} Kind */
 /** @typedef {'ocr' | 'textlayer' | 'qr'} From */
@@ -176,6 +183,12 @@ const PHONE_BARE10 = /(?<!\p{N})[79]\d{9}(?!\p{N})/gu;
  */
 const PHONE_ANY = /(?<![\p{N}+.])(?:\+\s?)?\(?[78](?:[\s\-–—()]{0,3}\d){9,10}(?![\p{N}.])/gu;
 const PHONE_LABEL = /(?<!\p{L})(?:тел(?:\.|ефон\p{L}*)?|моб(?:\.|ильн\p{L}*)?|phone|tel\.?|mobile|ұялы)(?!\p{L})[\s:.]*([+\d(](?:[\d\-–—()]|\s(?=[\d(]))*\d)/giu;
+/** A phone label that ends its row ("тел./факс:"): the numbers are on the next row(s), e.g. on letterheads. */
+const PHONE_LABEL_END = /(?<!\p{L})(?:тел(?:\.|ефон\p{L}*)?|моб(?:\.|ильн\p{L}*)?|phone|tel\.?|mobile|ұялы|факс|fax)(?!\p{L})[\s:./]*$/iu;
+/** A short local number under such a label: "32-31-34", "123 45 67" (no dots: not a date). */
+const PHONE_SHORT = /(?<![\p{N}.])\d{2,3}(?:[\s\-–—]\d{2}){2,3}(?![\p{N}.])/gu;
+/** How many rows under a phone label may hold its numbers. */
+const PHONE_ROWS_AFTER_LABEL = 2;
 
 /** E-mail; OCR may put spaces around "@" or read it as "©" (only accepted glued: "© 2024 Site.org" is prose). */
 const EMAIL = /[\p{L}\p{N}._%+-]+(?:\s?@\s?|©)[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
@@ -218,18 +231,22 @@ const URL_RE =
 const VERIFY_HINT = /verif|cert|credential|valid|check|qr|\bid\b|\/c\//i;
 /** A URL path segment that names one document: has a digit, MiXeD case, or is a long upper-case code. */
 const ID_SEGMENT = /\d|\p{Lu}.*\p{Ll}|\p{Ll}.*\p{Lu}|^[\p{Lu}\d]{6,}$/u;
+/** A whole word of a link (host label, path or query word) that names a document check: "cert.", "/verify/", "?id=". */
+const CHECK_WORD = /^(?:verif\p{L}*|cert\p{L}*|credential\p{L}*|valid\p{L}*|check|qr|id|c)$/iu;
 
 const TOKEN = /(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}\-_]*[\p{L}\p{N}])?(?![\p{L}\p{N}])/gu;
 const DIGIT_RUN = /(?<!\p{N})\d{6,}(?!\p{N})/gu;
 
 /**
- * "14.03.2025", "2025-03-14", "14/03/25" — and "14.032025" when OCR lost a dot: a date with a
- * separator is not a document number. (Bare 8-digit runs stay suspicious: they may be anything.)
+ * "14.03.2025", "2025-03-14", "14/03/25" — and "14.032025" when OCR lost a dot, also as the end
+ * of a range ("27-30.112019"): a date with a separator is not a document number. (Bare 8-digit
+ * runs stay suspicious: they may be anything.)
  * @param {string} token
  */
 function dateLike(token) {
-  if (!/\d[./-]\d/.test(token)) return false;
-  const d = token.replace(/\D/g, '');
+  const t = token.replace(/^\d{1,2}[-–](?=\d{1,2}[./])/, '');
+  if (!/\d[./-]\d/.test(t)) return false;
+  const d = t.replace(/\D/g, '');
   const valid = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ day) => y >= 1950 && y <= 2100 && m >= 1 && m <= 12 && day >= 1 && day <= 31;
   if (d.length === 6) return valid(2000 + Number(d.slice(4)), Number(d.slice(2, 4)), Number(d.slice(0, 2)));
   if (d.length !== 8) return false;
@@ -245,9 +262,10 @@ function tokenAround(/** @type {string} */ text, /** @type {number} */ start, /*
   return text.slice(s, e);
 }
 
-const ADDRESS_STRONG = /(?<!\p{L})(?:адрес\p{L}*|address|мекен-?жай\p{L}*|проживающ\p{L}*|тұратын|residing)(?!\p{L})/iu;
+const ADDRESS_STRONG =
+  /(?<!\p{L})(?:адрес\p{L}*|address|мекен-?жай\p{L}*|проживающ\p{L}*|тұратын|residing|adresse|anschrift|wohnort|wohnadresse)(?!\p{L})/iu;
 const ADDRESS_WEAK =
-  /(?<!\p{L})(?:ул\.|улиц\p{L}*|пр\.|пр-т|проспект\p{L}*|мкр\.?|микрорайон\p{L}*|кв\.|квартир\p{L}*|дом|д\.(?=\s?\d)|street|str\.|avenue|ave\.|apt\.?)(?!\p{L})/iu;
+  /(?<!\p{L})(?:ул\.|улиц\p{L}*|пр\.|пр-т|проспект\p{L}*|мкр\.?|микрорайон\p{L}*|кв\.|квартир\p{L}*|дом|д\.(?=\s?\d)|street|str\.|st\.(?=\s?\d)|avenue|ave\.|apt\.?)(?!\p{L})/iu;
 /** "Адрес эл. почты", "e-mail address": an e-mail label, not a postal address. */
 const EMAIL_LABEL = /адрес\p{L}*\s+(?:эл\.|электрон)|e-?mail\s+address/iu;
 /** Kazakh street words after the name (OCR often reads ө as е/о, ғ as г) and "139 үй" (house 139). */
@@ -297,6 +315,9 @@ function isIdLike(tok) {
   for (let i = 1; i < core.length; i++) if (/\p{N}/u.test(core[i]) !== /\p{N}/u.test(core[i - 1])) transitions++;
   const lower = (core.match(/\p{Ll}/gu) ?? []).length;
   if (digitChars.every((d) => d === '0' || d === '1') && lower / letters > 0.6) return false;
+  // an italic Cyrillic word where OCR read б/з/о as 6/3/0 ("6аскет6олу"): ids are not lower-case Cyrillic
+  const cyrillicLower = (core.match(/[а-яёәғқңөұүһі]/gu) ?? []).length;
+  if (digitChars.length <= 2 && digitChars.every((d) => '0134568'.includes(d)) && cyrillicLower / letters >= 0.7) return false;
   return transitions >= 2 || digitChars.length >= 5;
 }
 
@@ -316,9 +337,15 @@ function validIin(/** @type {string} */ d) {
 // ── detectors ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * What earlier rows announced for the rows below them.
  * @typedef {object} RowContext
  * @property {boolean} expectBirthDate the previous row ended with a birth-date label
+ * @property {number} expectPhone rows left that may hold the numbers of a phone label ending a row above
+ * @property {boolean} expectAddress the previous row had an address label alone ("Home address:")
  */
+
+/** @returns {RowContext} */
+const newContext = () => ({ expectBirthDate: false, expectPhone: 0, expectAddress: false });
 
 /**
  * All private spans of one row, strongest detectors first.
@@ -383,6 +410,14 @@ function detectRow(row, ctx) {
       add(m.index, e, 'phone', `тел. ••${tail(m[0])}`, formatted ? conf + 0.05 : conf - 0.1);
     }
   }
+  // Short numbers in the rows under a label that ended its row ("тел./факс:" on a letterhead).
+  if (ctx.expectPhone > 0) {
+    for (const m of norm.matchAll(PHONE_SHORT)) {
+      const e = m.index + m[0].length;
+      if (!claimed(m.index, e)) add(m.index, e, 'phone', `тел. ••${tail(m[0])} (под меткой)`, 0.5);
+    }
+  }
+  ctx.expectPhone = PHONE_LABEL_END.test(text) ? PHONE_ROWS_AFTER_LABEL : Math.max(0, ctx.expectPhone - 1);
 
   // E-mail.
   for (const m of text.matchAll(EMAIL)) {
@@ -452,15 +487,25 @@ function detectRow(row, ctx) {
   }
 
   // Addresses: the whole cell (OCR line) that carries an address keyword with a house number.
-  for (const cell of row.cells) {
+  // A label without a value ("Home address:", "Адрес") boxes the value cell to its right (forms);
+  // a label that ends its row with ":" boxes a cell of the next row.
+  const expectAddress = ctx.expectAddress;
+  ctx.expectAddress = false;
+  let afterLabel = false;
+  row.cells.forEach((cell, ci) => {
     const ct = text.slice(cell.start, cell.end);
     const weak = ADDRESS_WEAK.exec(ct);
     const post = ADDRESS_POSTFIX.exec(ct);
     const strong = ADDRESS_STRONG.test(ct) && !EMAIL_LABEL.test(ct);
     const numberAfter = weak && /\d/.test(ct.slice(weak.index, weak.index + weak[0].length + 30));
     const numberNear = post && /\d/.test(ct.slice(Math.max(0, post.index - 30), post.index + post[0].length + 30));
+    const value = /\d/.test(ct) && /\p{L}{3}/u.test(ct);
     if (strong || numberAfter || numberNear) add(cell.start, cell.end, 'address', 'адрес', strong ? 0.75 : 0.6, 'cell');
-  }
+    else if (afterLabel && value) add(cell.start, cell.end, 'address', 'адрес (после метки)', 0.6, 'cell');
+    else if (expectAddress && value) add(cell.start, cell.end, 'address', 'адрес (под меткой)', 0.55, 'cell');
+    afterLabel = strong && !/\d/.test(ct);
+    if (afterLabel && ci === row.cells.length - 1 && /:\s*$/.test(ct)) ctx.expectAddress = true;
+  });
 
   // Machine-readable zone of an ID document: the whole row.
   if (MRZ.test(text)) add(0, text.length, 'doc-number', MRZ_HINT, 0.9, 'row');
@@ -524,12 +569,12 @@ function isTranscriptRow(row) {
 
 /**
  * A row that continues a transcript table once the page has two or more transcript rows:
- * ≥ 4 cells with ≥ 2 numbers among their words (its grade cell may be unreadable, or OCR may
- * have glued neighbouring cells together).
+ * ≥ 3 cells with ≥ 2 numbers among their words (its grade cell may be unreadable, or OCR may
+ * have dropped cells or glued neighbouring cells together).
  * @param {Row} row
  */
 function isTableRow(row) {
-  if (row.cells.length < 4) return false;
+  if (row.cells.length < 3) return false;
   const numbers = cellTexts(row)
     .flatMap((t) => t.split(/\s+/))
     .filter((k) => SMALL_INT.test(k) || GRADE_POINT.test(k)).length;
@@ -621,7 +666,9 @@ export function pageRows(tp, from) {
  * @param {import('./render.mjs').TextPage} tp
  * @param {number} page
  * @param {From} from
- * @returns {{ candidates: Candidate[], masked: string[] }} candidates + the page text with spans masked
+ * @returns {{ candidates: Candidate[], masked: string[], rows: Row[], spans: Span[][], toPage: (box: Box) => Box }}
+ *   candidates; the text of each row with spans masked (`masked[i]` is `rows[i]`, its private
+ *   spans are `spans[i]`); the rows and their box mapping (see pageRows)
  */
 export function detectPage(tp, page, from) {
   const { rows, toPage } = pageRows(tp, from);
@@ -632,12 +679,13 @@ export function detectPage(tp, page, from) {
       if (!tables.has(row) && isTableRow(row)) tables.set(row, { start: 0, end: row.text.length, kind: 'grade', masked: 'строка таблицы оценок', confidence: 0.65, whole: 'row' });
     }
   }
-  /** @type {RowContext} */
-  const ctx = { expectBirthDate: false };
+  const ctx = newContext();
   /** @type {Candidate[]} */
   const candidates = [];
   /** @type {string[]} */
   const masked = [];
+  /** @type {Span[][]} */
+  const rowSpans = [];
   for (const row of rows) {
     const spans = detectRow(row, ctx);
     const table = tables.get(row);
@@ -653,8 +701,9 @@ export function detectPage(tp, page, from) {
       candidates.push({ page, ...toPage(box), kind: sp.kind, masked: sp.masked, confidence: sp.confidence, from });
     }
     masked.push(maskText(row, spans));
+    rowSpans.push(spans);
   }
-  return { candidates, masked };
+  return { candidates, masked, rows, spans: rowSpans, toPage };
 }
 
 /**
@@ -667,8 +716,7 @@ export function detectPlain(paragraphs) {
   const findings = [];
   /** @type {string[]} */
   const masked = [];
-  /** @type {RowContext} */
-  const ctx = { expectBirthDate: false };
+  const ctx = newContext();
   for (const text of paragraphs) {
     const box = { x: 0, y: 0, w: 1, h: 1 };
     /** @type {Row} */
@@ -681,11 +729,75 @@ export function detectPlain(paragraphs) {
 }
 
 /**
+ * Links that check one document: a word naming the check, then an id ("coursera.org/verify/7XQ2…",
+ * "cert.efset.org/AbC12x", "site.kz/qr/12345678"). Stricter than the page detector, which takes
+ * "qr" or "check" anywhere in a link that has any id-like part: on a page a false hit costs one
+ * more box, in the fields of an entry (npm run media) it would block a public link such as
+ * "github.com/<user42>/safeqr" or "t.me/SafeQRbot".
+ * @param {string} text
+ * @returns {string[]} masked hints
+ */
+export function verificationLinks(text) {
+  /** @type {string[]} */
+  const out = [];
+  for (const m of text.matchAll(URL_RE)) {
+    const url = m[0].replace(/[).,;:»"']+$/, '');
+    const words = url.replace(/^https?:\/\//i, '').split(/[/?#=&.\-_]+/);
+    const at = words.findIndex((w) => CHECK_WORD.test(w));
+    if (at >= 0 && words.slice(at + 1).some((w) => w.length >= 4 && ID_SEGMENT.test(w) && !YEAR.test(w))) out.push(`ссылка проверки ••${tail(url)}`);
+  }
+  return out;
+}
+
+/**
+ * Spans, in every reading of one page (OCR, text layer), of the values any of its readings found:
+ * the text layer may hold a birth date only the OCR rows flagged (or the other way round), and a
+ * value may repeat where the detector did not see it again. Only values with a digit or "@" are
+ * shared, matched case-insensitively after OCR look-alike fixes. For masking text, never for boxes.
+ * @param {{ rows: Row[], spans: Span[][] }[]} readings
+ * @returns {Span[][][]} per reading, per row
+ */
+export function sharedValueSpans(readings) {
+  /** @type {Map<string, Span>} value (lower case) → the span that found it */
+  const values = new Map();
+  for (const { rows, spans } of readings) {
+    rows.forEach((row, i) => {
+      for (const sp of spans[i]) {
+        const value = row.norm.slice(sp.start, sp.end).trim().toLowerCase();
+        if (value.length >= 4 && /[\d@]/.test(value)) values.set(value, sp);
+      }
+    });
+  }
+  return readings.map(({ rows }) =>
+    rows.map((row) => {
+      const norm = row.norm.toLowerCase();
+      /** @type {Span[]} */
+      const out = [];
+      for (const [value, { kind, masked, confidence }] of values) {
+        for (let at = norm.indexOf(value); at >= 0; at = norm.indexOf(value, at + value.length)) out.push({ start: at, end: at + value.length, kind, masked, confidence });
+      }
+      return out;
+    }),
+  );
+}
+
+/**
+ * Masked text of every reading of one page, each with the values of the others masked too.
+ * @param {({ rows: Row[], spans: Span[][] } | null)[]} readings
+ * @returns {string[][]} rows per reading (an absent reading gives none)
+ */
+export function maskReadings(readings) {
+  const present = readings.filter((r) => r !== null);
+  const shared = sharedValueSpans(present);
+  return readings.map((r) => (r ? r.rows.map((row, i) => maskText(row, [...r.spans[i], ...shared[present.indexOf(r)][i]])) : []));
+}
+
+/**
  * Row text with every span replaced by "[hint]" (overlaps merged, strongest kind wins).
  * @param {Row} row
  * @param {Span[]} spans
  */
-function maskText(row, spans) {
+export function maskText(row, spans) {
   const ranges = spans
     .map((sp) => {
       const cell = sp.whole === 'cell' ? row.cells.find((c) => c.start <= sp.start && sp.start < c.end) : null;

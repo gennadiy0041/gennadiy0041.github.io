@@ -14,8 +14,14 @@ export const OCR_TIMEOUT_MS = 60_000;
 export const OCR_CONCURRENCY = 2;
 /** Pages with a shorter long side are read from a 2× copy: Windows OCR misses most text under ~12 px. */
 const UPSCALE_BELOW = 1600;
-/** A page where OCR found fewer non-space characters than this may lie sideways or upside down. */
-export const SIDEWAYS_MAX_CHARS = 30;
+/**
+ * A page may lie sideways or upside down when its upright reading has at most this many
+ * non-space characters, fewer than SIDEWAYS_MIN_WORDS real words, or real words making up less
+ * than SIDEWAYS_WORD_SHARE of the words read (sideways text comes out as short garbage).
+ */
+const SIDEWAYS_MAX_CHARS = 30;
+const SIDEWAYS_MIN_WORDS = 5;
+const SIDEWAYS_WORD_SHARE = 0.3;
 /** A turned reading wins only with at least this many real words (and clearly more than upright). */
 const MIN_TURNED_WORDS = 3;
 
@@ -81,15 +87,22 @@ const r1 = (/** @type {number} */ v) => Math.round(v * 10) / 10;
 export const lineChars = (lines) => lines.reduce((s, l) => s + l.text.replace(/\s/g, '').length, 0);
 /** Words made of 3+ letters: garbage read from a wrongly turned page has few of them. @param {TextLine[]} lines */
 const realWords = (lines) => lines.reduce((s, l) => s + (l.words ?? []).filter((w) => /^\p{L}{3,}[.,:;!?»)]*$/u.test(w.text)).length, 0);
+/** See SIDEWAYS_MAX_CHARS. @param {TextLine[]} lines */
+export const mayLieSideways = (lines) => {
+  const words = lines.reduce((s, l) => s + (l.words?.length ?? 0), 0);
+  const real = realWords(lines);
+  return lineChars(lines) <= SIDEWAYS_MAX_CHARS || real < SIDEWAYS_MIN_WORDS || real < SIDEWAYS_WORD_SHARE * words;
+};
 
 /**
  * OCRs a page image into `out` as an OcrPage (boxes in pixels of the page image).
  *
  * - Small pages (long side < 1600 px, e.g. phone photos of 909×1280) are read from a 2× copy:
  *   on such photos this reads about twice as much text.
- * - With `turns`, a page where almost nothing was read (photos of certificates lying sideways)
- *   is also read turned by 90°, 180° and 270°; the turn with the most real words wins, its
- *   boxes are mapped back onto the unturned page and the turn is saved as `rotation`.
+ * - With `turns`, a page where little real text was read (photos of certificates lying sideways,
+ *   see mayLieSideways) is also read turned by 90°, 180° and 270°; the turn with the most real
+ *   words wins, its boxes are mapped back onto the unturned page and the turn is saved as `rotation`.
+ *   If one of these readings fails, the page fails as a whole: its text may be in that very turn.
  *
  * Every OCR process goes through `limit`. Never throws: errors come back as `{ ok: false }`.
  * @param {string} png page image
@@ -138,11 +151,13 @@ export async function ocrPage(png, out, o) {
   const upright = await read(0);
   if (!upright.ok) return upright;
   let best = upright;
-  if (o.turns && lineChars(upright.lines) < SIDEWAYS_MAX_CHARS) {
+  if (o.turns && mayLieSideways(upright.lines)) {
     const base = realWords(upright.lines);
     let bestWords = base;
-    for (const r of await Promise.all(/** @type {Turn[]} */ ([90, 180, 270]).map(read))) {
-      if (!r.ok) continue; // a failed extra reading only means no turn is found
+    const turns = /** @type {Turn[]} */ ([90, 180, 270]);
+    for (const [i, r] of (await Promise.all(turns.map(read))).entries()) {
+      // the text of a sideways page may be in exactly the turn that failed: the page is not read
+      if (!r.ok) return { ok: false, error: `копия, повёрнутая на ${turns[i]}°: ${r.error}` };
       const words = realWords(r.lines);
       if (words >= Math.max(MIN_TURNED_WORDS, base + 2) && words > bestWords) {
         best = r;

@@ -6,8 +6,9 @@
  *   achievement, or why it is hidden. It must never contain file names, paths or document text.
  * - Private ledger `.private/ledger.json`: free-form human notes per source (why hidden, what it is).
  */
+import fs from 'node:fs';
 import { PRIVATE } from './config.mjs';
-import { UserError, readJson, today, writeJson } from './util.mjs';
+import { UserError, readJson, short, today, writeJson } from './util.mjs';
 
 /** Why a source (or some of its pages) is not on the site. */
 export const REASONS = /** @type {const} */ ([
@@ -178,8 +179,10 @@ export function applyDecision(rec, d) {
     const overlap = [...d.pages].filter((p) => it.set.has(p));
     if (!overlap.length) continue;
     for (const p of overlap) it.set.delete(p);
-    const where = it.status === 'entry' ? `была привязана к ${it.entry}` : `была скрыта (${it.reason ?? '—'})`;
-    warnings.push(`стр. ${formatPages(new Set(overlap), total)} ${where} — теперь нет`);
+    const where = pagesLabel(new Set(overlap), total);
+    if (it.status === 'entry') warnings.push(`${where}: снята привязка к ${it.entry}`);
+    else if (d.status === 'hidden') warnings.push(`${where}: причина ${it.reason ?? '—'} → ${d.reason}`);
+    else warnings.push(`${where}: снято скрытие (${it.reason ?? '—'})`);
   }
 
   const target = items.find((it) => it.status === d.status && (d.status === 'entry' ? it.entry === d.entry : it.reason === d.reason));
@@ -195,6 +198,12 @@ export function applyDecision(rec, d) {
   return warnings;
 }
 
+/** "все страницы" or "стр. 1-2,5" for messages. @param {Set<number>} set @param {number} total */
+export function pagesLabel(set, total) {
+  const spec = formatPages(set, total);
+  return spec === 'all' ? 'все страницы' : `стр. ${spec}`;
+}
+
 /** One-line human description of a file's items, e.g. "1-2 → hackathon-x · 3 скрыто (дубликат)". */
 export function describeItems(/** @type {FileRecord} */ rec) {
   return rec.items
@@ -207,15 +216,130 @@ export function describeItems(/** @type {FileRecord} */ rec) {
     .join(' · ');
 }
 
-/** @typedef {{ date: string, pages: string, status: Status, entry?: string, reason?: Reason, text: string }} Note */
-/** @typedef {Record<string, { notes: Note[] }>} Ledger */
+/**
+ * Pages whose items contradict each other: linked to an entry and hidden at once, pending while
+ * also decided, or in no item at all. `--link` / `--hide` never produce these (hand edits and
+ * bulk imports can); each issue comes with the commands that settle it.
+ * @param {Manifest} m
+ * @returns {{ sha256: string, text: string, fix: string[] }[]}
+ */
+export function manifestIssues(m) {
+  /** @type {{ sha256: string, text: string, fix: string[] }[]} */
+  const out = [];
+  for (const [sha, rec] of Object.entries(m.files)) {
+    const total = Math.max(rec.pages, 1);
+    /** @type {Map<number, Item[]>} */
+    const byPage = new Map([...parsePages('all', total)].map((p) => [p, []]));
+    for (const it of rec.items) for (const p of parsePages(it.pages, total)) byPage.get(p)?.push(it);
+    /** pages grouped by what is wrong with them (same text → one message, same fixes) */
+    /** @type {Map<string, { pages: Set<number>, fix: string[] }>} */
+    const groups = new Map();
+    for (const [page, items] of byPage) {
+      const entries = [...new Set(items.filter((it) => it.status === 'entry').map((it) => /** @type {string} */ (it.entry)))];
+      const hidden = items.filter((it) => it.status === 'hidden');
+      const reasons = [...new Set(hidden.map((it) => it.reason ?? '—'))];
+      const pending = items.some((it) => it.status === 'pending');
+      /** @type {string | null} */
+      let text = null;
+      if (!items.length) text = 'ни в одном пункте';
+      else if (entries.length && hidden.length) text = `и привязка к ${entries.join(', ')}, и скрытие (${reasons.join(', ')})`;
+      else if (pending && (entries.length || hidden.length)) text = `и «ждёт решения», и ${entries.length ? `привязка к ${entries.join(', ')}` : `скрытие (${reasons.join(', ')})`}`;
+      if (!text) continue;
+      const g = groups.get(text) ?? { pages: new Set(), fix: [] };
+      if (!g.fix.length) {
+        g.fix = [
+          ...entries.map((id) => `--link ${short(sha)} --entry ${id}`),
+          ...[...new Set(hidden.map((it) => it.reason ?? '<код>'))].map((r) => `--hide ${short(sha)} --reason ${r}`),
+        ];
+        if (!g.fix.length) g.fix = [`--link ${short(sha)} --entry <id>`, `--hide ${short(sha)} --reason <код>`];
+      }
+      g.pages.add(page);
+      groups.set(text, g);
+    }
+    for (const [text, g] of groups) {
+      const spec = formatPages(g.pages, total);
+      out.push({ sha256: sha, text: `${pagesLabel(g.pages, total)}: ${text}`, fix: g.fix.map((f) => `npm run sync -- ${f}${spec === 'all' ? '' : ` --pages ${spec}`}`) });
+    }
+  }
+  return out;
+}
+
+/**
+ * A private note of `.private/ledger.json`, as `--note` writes it (date, status) — or as read from
+ * a page-keyed note of the first import (status there is its own word: public / hidden / ask).
+ * @typedef {{ date?: string, pages: string, status?: string, entry?: string, reason?: string, text: string }} Note
+ */
+/**
+ * One ledger record. Two shapes exist and both are kept exactly as written:
+ * - `notes`: the notes `--note` appends;
+ * - page-keyed notes of the first import, `{ "<pages>": { what, decision, reason, entry } }`
+ *   (written by .private/tools/gen-achievements.mjs and read by gen-review.mjs by page key).
+ * A record may hold both; nothing here rewrites or drops the page-keyed part.
+ * @typedef {{ notes?: Note[], [pages: string]: unknown }} LedgerRecord
+ */
+/** @typedef {Record<string, LedgerRecord>} Ledger */
+
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** @returns {Ledger} */
 export function loadLedger() {
-  return readJson(PRIVATE.ledger, /** @type {Ledger} */ ({}));
+  const ledger = readJson(PRIVATE.ledger, /** @type {Ledger} */ ({}));
+  if (!isRecord(ledger)) throw new UserError(`${PRIVATE.ledger}: нужен объект «sha256 → заметки».`);
+  return ledger;
 }
 
-/** @param {Ledger} ledger */
+/**
+ * Every note of a source, oldest first: the page-keyed notes of the first import, then `--note`
+ * notes. Entries of an unknown shape are skipped, never an error.
+ * @param {LedgerRecord | undefined} rec
+ * @returns {Note[]}
+ */
+export function ledgerNotes(rec) {
+  if (!isRecord(rec)) return [];
+  /** @type {Note[]} */
+  const notes = [];
+  for (const [pages, v] of Object.entries(rec)) {
+    if (pages === 'notes' || !isRecord(v) || typeof v.what !== 'string') continue;
+    notes.push({
+      pages,
+      ...(typeof v.decision === 'string' ? { status: v.decision } : {}),
+      ...(typeof v.entry === 'string' ? { entry: v.entry } : {}),
+      ...(typeof v.reason === 'string' && v.reason ? { reason: v.reason } : {}),
+      text: [v.what, v.reason].filter((s) => typeof s === 'string' && s).join(' — '),
+    });
+  }
+  if (Array.isArray(rec.notes)) notes.push(...rec.notes.filter((n) => isRecord(n) && typeof n.text === 'string'));
+  return notes;
+}
+
+/**
+ * Appends a `--note` note; the page-keyed part of the record is left as it is.
+ * @param {Ledger} ledger
+ * @param {string} sha
+ * @param {Note} note
+ */
+export function addNote(ledger, sha, note) {
+  const rec = ledger[sha] ?? (ledger[sha] = {});
+  if (!isRecord(rec) || (rec.notes !== undefined && !Array.isArray(rec.notes))) {
+    throw new UserError(`${PRIVATE.ledger}: запись ${short(sha)} не в ожидаемом виде — заметку не добавил, поправь файл вручную.`);
+  }
+  (rec.notes ??= []).push(note);
+}
+
+/**
+ * Writes the ledger back in the layout the file already has (the first import wrote it with a
+ * one-space indent and no final newline), so adding a note changes only the lines of that note.
+ * @param {Ledger} ledger
+ */
 export function saveLedger(ledger) {
-  writeJson(PRIVATE.ledger, ledger);
+  /** @type {string | null} */
+  let old = null;
+  try {
+    old = fs.readFileSync(PRIVATE.ledger, 'utf8');
+  } catch {
+    // no ledger yet: the default layout
+  }
+  const indent = old === null ? undefined : /^﻿?\{\r?\n([ \t]+)"/.exec(old)?.[1];
+  writeJson(PRIVATE.ledger, ledger, old === null ? {} : { ...(indent ? { indent } : {}), finalNewline: old.endsWith('\n') });
 }

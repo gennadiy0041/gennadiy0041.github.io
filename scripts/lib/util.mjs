@@ -30,14 +30,16 @@ export function readJson(file, fallback) {
 }
 
 /**
- * Writes JSON atomically (temp file + rename), 2-space indented, LF, trailing newline.
+ * Writes JSON atomically (temp file + rename): LF, 2-space indent and a final newline, unless
+ * `layout` keeps the layout a file already has (see store.saveLedger).
  * @param {string} file
  * @param {unknown} data
+ * @param {{ indent?: string | number, finalNewline?: boolean }} [layout]
  */
-export function writeJson(file, data) {
+export function writeJson(file, data, layout = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, layout.indent ?? 2)}${layout.finalNewline === false ? '' : '\n'}`);
   fs.renameSync(tmp, file);
 }
 

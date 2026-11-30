@@ -35,8 +35,16 @@ const RASTER_EXT = /\.(png|jpe?g|webp|gif|tiff?)$/i;
 
 /** @type {Promise<typeof import('mupdf')> | undefined} */
 let mupdfModule;
-/** mupdf is ~10 MB of wasm: load it only when a PDF is actually opened. */
-const loadMupdf = () => (mupdfModule ??= import('mupdf'));
+/**
+ * mupdf is ~10 MB of wasm: load it only when a PDF is actually opened. Its own English log
+ * ("repairing PDF document", "cannot find startxref") is muted: a file that cannot be opened is
+ * reported once, in Russian, by the caller.
+ */
+const loadMupdf = () =>
+  (mupdfModule ??= import('mupdf').then((m) => {
+    m.setLog(() => {});
+    return m;
+  }));
 
 /** @param {string} file */
 async function openPdf(file) {
@@ -45,8 +53,9 @@ async function openPdf(file) {
   let doc;
   try {
     doc = mupdf.Document.openDocument(fs.readFileSync(file), 'application/pdf');
-  } catch (e) {
-    throw new UserError(`PDF не открывается: ${/** @type {Error} */ (e).message}`);
+  } catch {
+    // mupdf's own reason ("no objects found", "cannot find startxref") says nothing more to the user
+    throw new UserError('PDF не открывается — файл повреждён или это не PDF');
   }
   if (doc.needsPassword()) {
     doc.destroy();
@@ -281,7 +290,11 @@ async function rasterize(input, maxSide, kind) {
     return { data, width: info.width, height: info.height };
   } catch (e) {
     if (kind === 'heic') throw new UserError('HEIC/HEIF не читается этой сборкой sharp — сконвертируй вручную в JPG и положи рядом');
-    throw new UserError(`картинка не читается: ${/** @type {Error} */ (e).message}`);
+    const msg = /** @type {Error} */ (e).message;
+    if (/unsupported image format|corrupt|premature end|truncated|bad seek|missing/i.test(msg)) {
+      throw new UserError('картинка не читается: файл пустой, повреждён или это не картинка');
+    }
+    throw new UserError(`картинка не читается: ${msg}`);
   }
 }
 
@@ -297,21 +310,21 @@ const decodeXml = (xml) =>
     .replace(/&amp;/g, '&');
 
 /**
- * Paragraph texts of a WordprocessingML / DrawingML part.
+ * Paragraph texts of a WordprocessingML / DrawingML part: only text runs (<w:t>, <a:t>), tabs and
+ * line breaks. Other element text is not document text (picture offsets such as <wp:posOffset>
+ * would glue digits onto words), and mc:Fallback repeats mc:Choice for old readers.
  * @param {string} xml
  * @param {'w' | 'a'} ns w: Word body, a: PowerPoint shapes
  */
 function xmlParagraphs(xml, ns) {
-  const body = xml.replace(/<w:(instrText|delText)\b[^>]*>[\s\S]*?<\/w:\1>/g, '');
+  const body = xml.replace(/<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g, '');
+  /** a text run (group 1), a tab, or a line break (<a:br> may hold an <a:rPr/> child, so it is not always self-closing) */
+  const piece = new RegExp(`<${ns}:t(?:\\s[^>]*)?>([^<]*)</${ns}:t>|<${ns}:(tab)\\b[^>]*/>|<${ns}:(?:br|cr)\\b[^>]*>`, 'g');
   /** @type {string[]} */
   const out = [];
   for (const p of body.split(new RegExp(`</${ns}:p>`))) {
-    const text = decodeXml(
-      p
-        .replace(new RegExp(`<${ns}:tab\\b[^>]*/>`, 'g'), '\t')
-        .replace(new RegExp(`<${ns}:(?:br|cr)\\b[^>]*/>`, 'g'), '\n')
-        .replace(/<[^>]+>/g, ''),
-    );
+    let text = '';
+    for (const m of p.matchAll(piece)) text += m[1] !== undefined ? decodeXml(m[1]) : m[2] ? '\t' : '\n';
     for (const line of text.split('\n')) if (line.trim()) out.push(line.replace(/\s+/g, ' ').trim());
   }
   return out;

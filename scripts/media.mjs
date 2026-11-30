@@ -11,6 +11,13 @@
  * `image: ./media/<id>.webp` if it has no image yet. Project / profile pictures listed in
  * .private/media-map.json go through the same steps.
  *
+ * Nothing is drawn (exit code 1) while a strong candidate `npm run sync` found on that page — QR,
+ * IIN, phone, e-mail, birth date — is neither covered by `redact` nor named in `keep` (left
+ * visible on purpose), while sync has not scanned the source on this PC or could not OCR that
+ * page (nothing to check the redact against), or while the entry still holds draft text,
+ * private-looking values in its comments, or an IIN, phone, e-mail, birth date or document-check
+ * link in a field.
+ *
  * Runs only on the PC with the achievements folder; the site build just uses the written files.
  * Without --all only new images and images whose inputs (source, page, crop, redact, rotate)
  * changed since the last render on this PC are redone.
@@ -19,14 +26,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { CONTENT_DIR, PRIVATE, ROOT, inboxDirFor, manifestPathFor, usePrivateDir } from './lib/config.mjs';
-import { KIND_LABEL } from './lib/detect.mjs';
-import { addImageField, entryIds, readEntry } from './lib/entries.mjs';
+import { CONTENT_DIR, PRIVATE, ROOT, inboxDirFor, manifestPathFor, requirePrivateDirForTests, usePrivateDir } from './lib/config.mjs';
+import { DETECT_VERSION, KIND_LABEL, detectPlain, verificationLinks } from './lib/detect.mjs';
+import { addImageField, entryIds, fieldTexts, freeText, readEntry } from './lib/entries.mjs';
 import { isTurn } from './lib/geometry.mjs';
 import { paintBoxes, radiusFor, writeWebp } from './lib/paint.mjs';
 import { renderPage } from './lib/render.mjs';
 import { SUPPORTED, SourceLocator, extOf, hashFile } from './lib/sources.mjs';
-import { firstPage, loadManifest, parsePages } from './lib/store.mjs';
+import { firstPage, loadManifest, manifestIssues, parsePages } from './lib/store.mjs';
 import { UserError, color, displayPath, parseCli, plural, readJson, runMain, short, writeJson } from './lib/util.mjs';
 
 /** Bump when rendering or painting changes: the next run then redoes every image. */
@@ -38,14 +45,31 @@ const MAP_MAX = 2000;
 const QUALITY = 82;
 /** Candidate kinds that are (almost) never false positives: a published image must cover them. */
 const STRONG = new Set(['qr', 'iin', 'phone', 'email', 'birth-date']);
+/** A redact box covers a candidate when it covers this share of the candidate's area. */
+const COVERED_SHARE = 0.7;
+/** A keep box names a candidate when it is about the same box (so one big box cannot wave everything through). */
+const KEEP_IOU = 0.5;
 /**
  * Lines only draft.md has — its header and hints, the masked page text ("#   …") and the
  * candidate notes "(ocr 0.97)": none of it may reach the public repo.
  */
 const DRAFT_MARK =
   /# Черновик из npm run sync|\(чувствительное замаскировано\)|^#   |# Подсказка:|# Даты в тексте:|# Похоже на category:|# Повёрнуты \(|\((?:ocr|textlayer|qr) [01](?:\.\d+)?\)/m;
-/** Text files under content/ that --check reads for draft leftovers. */
+/** Text files under content/ that --check reads for leaks. */
 const CONTENT_TEXT = /\.(?:mdx?|ya?ml)$/i;
+/** Of those, the ones whose frontmatter fields are checked too (profile.yaml shows its contacts on purpose). */
+const MARKDOWN = /\.mdx?$/i;
+/** Kinds that are reported in comments / body text at any confidence (grades and addresses only when likely). */
+const TEXT_LEAK_ALWAYS = new Set(['qr', 'iin', 'phone', 'email', 'birth-date', 'doc-number']);
+/**
+ * Kinds reported in the fields the site shows. Not document numbers: in prose "№" or "код" next to
+ * a number is mostly harmless ("кода. Добавил 19"); document-check links are looked for separately.
+ */
+const FIELD_LEAK = new Set(['iin', 'phone', 'email', 'birth-date']);
+/** A birth date in a field needs a date next to the label; below this it is a bare "born" / "туған" in prose. */
+const FIELD_BIRTH_MIN = 0.8;
+/** Hashes (sha12…sha256) and entry ids ("2025-hackathon-x") are fine in comments, though they look like numbers to the detector. */
+const HASH_OR_ID = /(?<![\p{L}\p{N}])(?:(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,64}|(?:19|20)\d\d-(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*)(?![\p{L}\p{N}])/gu;
 
 const HELP_HINT = 'npm run media -- --help';
 const HELP = `npm run media — публичные картинки с закрашенными личными данными
@@ -54,11 +78,17 @@ const HELP = `npm run media — публичные картинки с закр�
   npm run media                     новые картинки и те, у которых поменялись source / redact / crop / rotate
   npm run media -- --id <id>        только эта ачивка (можно повторять), рисуется заново
   npm run media -- --all            перерисовать всё
-  npm run media -- --check          только проверить: нет картинки, нет исходника, redact не закрывает
-                                    QR/ИИН/телефон, redact пуст при найденных кандидатах, не привязано в манифесте,
-                                    rotate не как в инбоксе, где-то в content/ остался текст из draft.md
+  npm run media -- --check          только проверить (ничего не пишет): нет картинки, нет исходника, redact не закрывает
+                                    QR/ИИН/телефон/e-mail/дату рождения, sync не смотрел исходник или не смог прочитать
+                                    страницу (OCR), redact пуст при найденных кандидатах, не привязано или противоречиво
+                                    в манифесте, rotate не как в инбоксе, в content/ остался текст черновика, личное
+                                    в комментариях или в полях записей/проектов, файл на «_»
 
-Для тестов: --content-dir <папка>  --source <папка ачивок>  --private-dir <вместо .private>
+Не рисует (код 1), пока на публикуемой странице не закрыт QR/ИИН/телефон/e-mail/дата рождения из candidates.json:
+закрой его в redact или, если его видно сознательно, перенеси этот пункт в keep (docs/SYNC.md). Исходник, который
+npm run sync не смотрел на этом ПК или чью страницу OCR не прочитал, тоже не рисует: redact не с чем сверить.
+И не рисует запись, в полях которой ИИН, телефон, e-mail, дата рождения или ссылка проверки документа.
+Для тестов (только вместе с --private-dir <вместо .private>): --content-dir <папка>  --source <папка ачивок>
 Порядок работы: docs/SYNC.md`;
 
 /** @typedef {import('./lib/entries.mjs').RedactBox} RedactBox */
@@ -67,6 +97,7 @@ const HELP = `npm run media — публичные картинки с закр�
 /** @typedef {import('./lib/sources.mjs').Source} Source */
 /** @typedef {import('./lib/detect.mjs').Candidate} Candidate */
 /** @typedef {import('./lib/geometry.mjs').Turn} Turn */
+/** @typedef {{ x: number, y: number, w: number, h: number }} Box */
 /**
  * One image to produce.
  * @typedef {object} Job
@@ -78,13 +109,16 @@ const HELP = `npm run media — публичные картинки с закр�
  * @property {Crop | undefined} crop
  * @property {Turn | undefined} rotate clockwise turn applied after painting and crop
  * @property {RedactBox[]} redact boxes of that page
+ * @property {RedactBox[]} keep candidates of that page left visible on purpose (not painted)
  * @property {number} skipped redact boxes of other pages of the source (not painted here)
  * @property {number} max
  * @property {number} quality
  * @property {Entry} [entry] achievements only
  */
 /** @typedef {{ label: string, error: string }} Invalid an entry or media-map item with wrong fields */
-/** @typedef {{ out: string, src: string, page?: number, crop?: Crop, rotate?: unknown, redact?: RedactBox[], max?: number, quality?: number }} MapItem */
+/**
+ * @typedef {{ out: string, src: string, page?: number, crop?: Crop, rotate?: unknown, redact?: RedactBox[], keep?: RedactBox[], max?: number, quality?: number }} MapItem
+ */
 
 const rel = (/** @type {string} */ p) => displayPath(ROOT, p);
 
@@ -108,16 +142,19 @@ runMain(async () => {
   }
   if (o.check && (o.id || o.all)) throw new UserError('--check только проверяет — без --id и --all.');
   if (o.id && o.all) throw new UserError('Либо --id, либо --all.');
+  requirePrivateDirForTests(o, ['content-dir', 'source']);
   if (o['private-dir']) usePrivateDir(o['private-dir']);
   const contentDir = path.resolve(o['content-dir'] ?? CONTENT_DIR);
   const ids = o.id ?? [];
   const { jobs, manual, invalid } = entryJobs(contentDir, ids);
   if (!ids.length) {
-    const map = mapJobs();
+    // media-map outputs are relative to the project root, i.e. the folder that holds content/
+    const map = mapJobs(path.dirname(contentDir));
     jobs.push(...map.jobs);
     invalid.push(...map.invalid);
   }
-  const locator = new SourceLocator(o.source);
+  // --check must not write anything, not even the private map of where sources live
+  const locator = new SourceLocator(o.source, { save: !o.check });
   if (o.check) return check(jobs, manual, invalid, contentDir, locator);
   return render(jobs, invalid, { force: Boolean(o.all) || ids.length > 0, locator });
 });
@@ -155,7 +192,7 @@ function entryJobs(contentDir, ids) {
       const spec = String(d.source[0].pages ?? '').trim();
       const page = firstPage(spec);
       const allowed = !spec || spec.toLowerCase() === 'all' ? null : parsePages(spec, 0);
-      const { boxes, skipped } = boxesForPage(boxesOf(d.redact), page, allowed, spec);
+      const { boxes, skipped } = boxesForPage(boxesOf(d.redact, 'redact'), page, allowed, spec, 'redact');
       jobs.push({
         label: id,
         out: path.join(dir, 'media', `${id}.webp`),
@@ -169,6 +206,7 @@ function entryJobs(contentDir, ids) {
         crop: d.crop === undefined ? undefined : cropOf(d.crop),
         rotate: turnOf(d.rotate),
         redact: boxes,
+        keep: boxesForPage(boxesOf(d.keep, 'keep'), page, allowed, spec, 'keep').boxes,
         skipped,
         max: ENTRY_MAX,
         quality: QUALITY,
@@ -182,19 +220,22 @@ function entryJobs(contentDir, ids) {
   return { jobs, manual, invalid };
 }
 
-/** Jobs from the private .private/media-map.json (project / profile pictures). */
-function mapJobs() {
+/**
+ * Jobs from the private .private/media-map.json (project / profile pictures).
+ * @param {string} base folder `out` paths are relative to (the project root; a scratch copy in tests)
+ */
+function mapJobs(base) {
   /** @type {Job[]} */
   const jobs = [];
   /** @type {Invalid[]} */
   const invalid = [];
   const list = readJson(PRIVATE.mediaMap, /** @type {MapItem[] | null} */ (null));
   if (list === null) return { jobs, invalid };
-  if (!Array.isArray(list)) throw new UserError(`${rel(PRIVATE.mediaMap)}: нужен массив [{ out, src, page, crop, rotate, redact, max, quality }].`);
+  if (!Array.isArray(list)) throw new UserError(`${rel(PRIVATE.mediaMap)}: нужен массив [{ out, src, page, crop, rotate, redact, keep, max, quality }].`);
   list.forEach((item, i) => {
     const label = `media-map #${i + 1}`;
     try {
-      jobs.push(mapJob(item, label));
+      jobs.push(mapJob(item, label, base));
     } catch (e) {
       if (!(e instanceof UserError)) throw e;
       invalid.push({ label, error: e.message });
@@ -206,12 +247,13 @@ function mapJobs() {
 /**
  * @param {MapItem} item
  * @param {string} label
+ * @param {string} base
  * @returns {Job}
  */
-function mapJob(item, label) {
+function mapJob(item, label, base) {
   if (!item || typeof item.out !== 'string' || typeof item.src !== 'string') throw new UserError('нужны строки out и src');
-  const out = path.resolve(ROOT, item.out);
-  const inside = path.relative(ROOT, out);
+  const out = path.resolve(base, item.out);
+  const inside = path.relative(base, out);
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new UserError('out должен быть внутри проекта');
   if (extOf(out) !== 'webp') throw new UserError('out должен быть .webp');
   const file = path.resolve(ROOT, item.src);
@@ -220,7 +262,8 @@ function mapJob(item, label) {
   const page = item.page ?? 1;
   if (!Number.isInteger(page) || page < 1) throw new UserError('page — целое число ≥ 1');
   const srcKey = fs.existsSync(file) ? hashFile(file) : null;
-  const { boxes, skipped } = boxesForPage(boxesOf(item.redact), page, new Set([page]), String(page));
+  const only = new Set([page]);
+  const { boxes, skipped } = boxesForPage(boxesOf(item.redact, 'redact'), page, only, String(page), 'redact');
   return {
     label,
     out,
@@ -234,6 +277,7 @@ function mapJob(item, label) {
     crop: item.crop === undefined ? undefined : cropOf(item.crop),
     rotate: turnOf(item.rotate),
     redact: boxes,
+    keep: boxesForPage(boxesOf(item.keep, 'keep'), page, only, String(page), 'keep').boxes,
     skipped,
     max: positive(item.max ?? MAP_MAX, 'max'),
     quality: positive(item.quality ?? QUALITY, 'quality'),
@@ -250,38 +294,40 @@ function positive(v, what) {
 const unit = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
 
 /**
- * Validates a redact list (page-relative boxes).
+ * Validates a list of page-relative boxes (redact or keep).
  * @param {unknown} list
+ * @param {'redact' | 'keep'} field
  * @returns {RedactBox[]}
  */
-function boxesOf(list) {
+function boxesOf(list, field) {
   if (list === undefined || list === null) return [];
-  if (!Array.isArray(list)) throw new UserError('redact должен быть списком');
+  if (!Array.isArray(list)) throw new UserError(`${field} должен быть списком`);
   return list.map((b, i) => {
     const ok = b && typeof b === 'object' && unit(b.x) && unit(b.y) && unit(b.w) && unit(b.h) && b.w > 0 && b.h > 0;
-    if (!ok) throw new UserError(`redact #${i + 1} — x, y, w, h должны быть долями страницы 0..1 (w, h > 0)`);
-    if (b.page !== undefined && !(Number.isInteger(b.page) && b.page >= 1)) throw new UserError(`redact #${i + 1} — page целое ≥ 1`);
+    if (!ok) throw new UserError(`${field} #${i + 1} — x, y, w, h должны быть долями страницы 0..1 (w, h > 0)`);
+    if (b.page !== undefined && !(Number.isInteger(b.page) && b.page >= 1)) throw new UserError(`${field} #${i + 1} — page целое ≥ 1`);
     return /** @type {RedactBox} */ (b);
   });
 }
 
 /**
- * The redact boxes painted on the published page. A box without `page` belongs to page 1 (as in
- * the site schema), so it is an error when another page is published — it would be dropped
- * silently. A box of a page outside source.pages is a leftover from another page's draft.
+ * The boxes of the published page. A box without `page` belongs to page 1 (as in the site
+ * schema), so it is an error when another page is published — it would be dropped silently.
+ * A box of a page outside source.pages is a leftover from another page's draft.
  * @param {RedactBox[]} boxes
  * @param {number} page published page
  * @param {Set<number> | null} allowed pages of source.pages (null: every page)
  * @param {string} spec source.pages as written, for messages
+ * @param {'redact' | 'keep'} field
  * @returns {{ boxes: RedactBox[], skipped: number }}
  */
-function boxesForPage(boxes, page, allowed, spec) {
+function boxesForPage(boxes, page, allowed, spec, field) {
   boxes.forEach((b, i) => {
     if (b.page === undefined && page !== 1) {
-      throw new UserError(`redact #${i + 1}: нет page, а публикуется стр. ${page} — допиши page: ${page} (или номер страницы, к которой он относится)`);
+      throw new UserError(`${field} #${i + 1}: нет page, а публикуется стр. ${page} — допиши page: ${page} (или номер страницы, к которой он относится)`);
     }
     if (b.page !== undefined && allowed && !allowed.has(b.page)) {
-      throw new UserError(`redact #${i + 1}: стр. ${b.page} не входит в source.pages "${spec}" — лишний пункт из черновика другой страницы?`);
+      throw new UserError(`${field} #${i + 1}: стр. ${b.page} не входит в source.pages "${spec}" — лишний пункт из черновика другой страницы?`);
     }
   });
   const mine = boxes.filter((b) => (b.page ?? 1) === page);
@@ -313,7 +359,7 @@ function turnOf(v) {
 
 /**
  * Fingerprint of everything an image depends on (what the cache compares). `rotate` joins only
- * when set, so images rendered before it existed keep their fingerprints.
+ * when set, so images rendered before it existed keep their fingerprints; `keep` paints nothing.
  * @param {Job} j
  */
 const fingerprint = (j) =>
@@ -337,6 +383,150 @@ const fingerprint = (j) =>
 /** @returns {Record<string, string>} output (project-relative) → fingerprint */
 const loadCache = () => readJson(PRIVATE.mediaCache, /** @type {Record<string, string>} */ ({}));
 
+// ── safety ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What `npm run sync` found on one page of a source. `known: false` — the source was never
+ * scanned on this PC; `ocrMissing` — scanned, but OCR could not read this page, so its candidates
+ * lack whatever OCR would have found; `stale` — scanned by an older detector (DETECT_VERSION), so
+ * newer kinds of findings may be missing; `rotation: null` — results from before turns were read.
+ * @param {string | null} sha
+ * @param {number} page
+ * @returns {{ known: boolean, ocrMissing: boolean, stale: boolean, candidates: Candidate[], rotation: number | null }}
+ */
+function inboxOf(sha, page) {
+  const found = sha
+    ? readJson(
+        path.join(inboxDirFor(sha), 'candidates.json'),
+        /** @type {{ version?: number, candidates?: Candidate[], rotations?: Record<string, number>, ocrMissing?: number[] } | null} */ (null),
+      )
+    : null;
+  if (!found) return { known: false, ocrMissing: false, stale: false, candidates: [], rotation: null };
+  return {
+    known: true,
+    ocrMissing: (found.ocrMissing ?? []).includes(page),
+    stale: (found.version ?? 0) < DETECT_VERSION,
+    candidates: (found.candidates ?? []).filter((c) => c.page === page),
+    rotation: found.rotations ? (found.rotations[String(page)] ?? 0) : null,
+  };
+}
+
+/**
+ * A note when `rotate` differs from the turn sync found for the published page.
+ * @param {ReturnType<typeof inboxOf>} inbox
+ * @param {Job} job
+ */
+function rotationNote(inbox, job) {
+  if (inbox.rotation === null || inbox.rotation === (job.rotate ?? 0)) return '';
+  return inbox.rotation
+    ? `sync читал стр. ${job.page} повёрнутой на ${inbox.rotation}°, а в записи rotate: ${job.rotate ?? 0} — посмотри, не лежит ли картинка боком`
+    : `sync читал стр. ${job.page} без поворота, а в записи rotate: ${job.rotate} — посмотри, не лежит ли картинка боком`;
+}
+
+/** "ИИН (12 цифр)", or just "QR-код" when the hint says no more than the kind. @param {Candidate} c */
+const nameOf = (c) => (c.masked === KIND_LABEL[c.kind] ? c.masked : `${KIND_LABEL[c.kind]} (${c.masked})`);
+
+/** @param {Box} a @param {Box} b */
+const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+/** @param {Box} a @param {Box} b */
+const iou = (a, b) => {
+  const i = overlap(a, b);
+  return i / (a.w * a.h + b.w * b.h - i || 1);
+};
+
+/**
+ * Strong candidates (QR, IIN, phone, e-mail, birth date) inside the crop that no redact box
+ * covers, split into those named in `keep` (left visible on purpose) and the rest (a leak).
+ * @param {Candidate[]} candidates
+ * @param {Job} job
+ */
+function visibleStrong(candidates, job) {
+  const open = candidates.filter(
+    (c) => STRONG.has(c.kind) && (!job.crop || overlap(c, job.crop) > 0) && !job.redact.some((b) => overlap(c, b) >= COVERED_SHARE * c.w * c.h),
+  );
+  const kept = open.filter((c) => job.keep.some((k) => iou(c, k) >= KEEP_IOU));
+  return { kept, uncovered: open.filter((c) => !kept.includes(c)) };
+}
+
+/**
+ * Problems of one content text file that would leak once committed: draft.md leftovers,
+ * private-looking values in YAML comments or the markdown body and, in a markdown file, an IIN,
+ * phone, e-mail, birth date or document-check link in a frontmatter field (the text of the site).
+ * @param {string} file
+ * @returns {string[]}
+ */
+function leaksIn(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  /** @type {string[]} */
+  const out = [];
+  if (DRAFT_MARK.test(text)) out.push('остались строки черновика (текст документа, заметки кандидатов) — удали их; черновики держи в .private/drafts/');
+  const { comments, body } = freeText(file, text);
+  for (const [where, lines] of /** @type {const} */ ([
+    ['в комментариях YAML (они тоже публичны)', comments],
+    ['в тексте под frontmatter', body],
+  ])) {
+    const hints = new Set(
+      detectPlain(lines.map((l) => l.replace(HASH_OR_ID, 'хэш')))
+        .findings.filter((f) => TEXT_LEAK_ALWAYS.has(f.kind) || f.confidence >= 0.6)
+        .map((f) => f.masked),
+    );
+    if (hints.size) out.push(`${where} похоже на личные данные: ${[...hints].join('; ')} — убери`);
+  }
+  if (MARKDOWN.test(file)) out.push(...fieldLeaks(file, text));
+  return out;
+}
+
+/**
+ * IINs, phones, e-mails, birth dates and document-check links in the frontmatter fields of a
+ * markdown file — one line per field.
+ * @param {string} file
+ * @param {string} text
+ * @returns {string[]}
+ */
+function fieldLeaks(file, text) {
+  /** @type {{ field: string, value: string }[]} */
+  let fields;
+  try {
+    fields = fieldTexts(file, text);
+  } catch (e) {
+    if (!(e instanceof UserError)) throw e;
+    return [`поля не проверены: ${e.message}`];
+  }
+  return fields.flatMap(({ field, value }) => {
+    const hints = new Set([
+      ...detectPlain(value.split(/\r?\n/))
+        .findings.filter((f) => FIELD_LEAK.has(f.kind) && (f.kind !== 'birth-date' || f.confidence >= FIELD_BIRTH_MIN))
+        .map((f) => f.masked),
+      ...verificationLinks(value),
+    ]);
+    return hints.size ? [`в поле ${field} похоже на личные данные: ${[...hints].join('; ')} — поля видны на сайте, убери`] : [];
+  });
+}
+
+/**
+ * Why an image must not be published as it stands (empty: fine): uncovered strong candidates of
+ * the page; for entries also a source sync never scanned or a page its OCR could not read
+ * (nothing to check the redact against) and leaks in the entry file itself.
+ * @param {Job} job
+ */
+function blockers(job) {
+  const inbox = inboxOf(job.srcKey, job.page);
+  const why = visibleStrong(inbox.candidates, job).uncovered.map(
+    (c) => `не закрыто на стр. ${job.page}: ${nameOf(c)} — добавь redact; если это видно сознательно, перенеси пункт в keep (docs/SYNC.md)`,
+  );
+  if (!job.entry) return why;
+  if (job.srcKey && (!inbox.known || inbox.ocrMissing)) {
+    const rescan = `npm run sync -- --scan-only --only ${short(job.srcKey)}`;
+    why.push(
+      inbox.known
+        ? `OCR стр. ${job.page} не выполнен — кандидаты страницы неполные, redact не с чем сверить: ${rescan}`
+        : `sync не смотрел исходник ${short(job.srcKey)} на этом ПК — redact не с чем сверить: ${rescan}`,
+    );
+  }
+  why.push(...leaksIn(job.entry.file).map((l) => `${job.entry?.id}.md: ${l}`));
+  return why;
+}
+
 // ── render ────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -347,19 +537,27 @@ const loadCache = () => readJson(PRIVATE.mediaCache, /** @type {Record<string, s
 async function render(jobs, invalid, o) {
   const cache = loadCache();
   for (const bad of invalid) console.log(`${color.red('✗')} ${bad.label}: ${bad.error}`);
-  const todo = o.force ? jobs : jobs.filter((j) => !fs.existsSync(j.out) || cache[rel(j.out)] !== fingerprint(j));
   if (!jobs.length) {
     if (!invalid.length) console.log('Нечего рисовать: нет ачивок с source и нет .private/media-map.json.');
     return invalid.length ? 1 : 0;
   }
-  if (!todo.length) {
+  const todo = o.force ? jobs : jobs.filter((j) => !fs.existsSync(j.out) || cache[rel(j.out)] !== fingerprint(j));
+  // checked for every job: an image drawn earlier shows what is uncovered now just as well
+  const blocked = new Map(jobs.map((j) => /** @type {const} */ ([j, blockers(j)])).filter(([, why]) => why.length));
+  for (const [job, why] of blocked) {
+    const state = todo.includes(job) ? 'не рисую' : 'картинка уже есть, но';
+    console.log(`${color.red('✗')} ${job.label} → ${rel(job.out)}: ${state}`);
+    for (const w of why) console.log(color.red(`    · ${w}`));
+  }
+  const ready = todo.filter((j) => !blocked.has(j));
+  if (!todo.length && !blocked.size) {
     console.log(color.green(`Все ${jobs.length} ${plural(jobs.length, 'картинка', 'картинки', 'картинок')} актуальны. Перерисовать всё: npm run media -- --all`));
     return invalid.length ? 1 : 0;
   }
-  console.log(`Рисую ${todo.length} из ${jobs.length}…`);
-  let failed = invalid.length;
+  if (ready.length) console.log(`Рисую ${ready.length} из ${jobs.length}…`);
+  let failed = invalid.length + blocked.size;
   let drawn = 0;
-  for (const job of todo) {
+  for (const job of ready) {
     try {
       const notes = await renderJob(job, o.locator);
       cache[rel(job.out)] = fingerprint(job);
@@ -407,18 +605,18 @@ async function renderJob(job, locator) {
   }
   /** @type {string[]} */
   const notes = [];
+  const inbox = inboxOf(job.srcKey, job.page);
+  for (const c of visibleStrong(inbox.candidates, job).kept) notes.push(`видно по keep: ${nameOf(c)}`);
   const entry = job.entry;
-  if (entry) {
-    const want = `./media/${entry.id}.webp`;
-    if (entry.data.image === undefined) {
-      addImageField(entry.file, want);
-      notes.push(`в ${entry.id}.md добавлено image: ${want}`);
-    } else if (entry.data.image !== want) notes.push(`image в ${entry.id}.md указывает на ${entry.data.image} — оставил как есть`);
-    const inbox = inboxOf(entry);
-    for (const c of uncovered(inbox.candidates, job)) notes.push(`не закрыт кандидат ${KIND_LABEL[c.kind]} (${c.masked}) — проверь redact`);
-    const turn = rotationNote(inbox, job);
-    if (turn) notes.push(turn);
-  }
+  if (!entry || !job.srcKey) return notes;
+  const want = `./media/${entry.id}.webp`;
+  if (entry.data.image === undefined) {
+    addImageField(entry.file, want);
+    notes.push(`в ${entry.id}.md добавлено image: ${want}`);
+  } else if (entry.data.image !== want) notes.push(`image в ${entry.id}.md указывает на ${entry.data.image} — оставил как есть`);
+  if (inbox.stale) notes.push(`кандидаты в инбоксе от старой версии детектора: npm run sync -- --scan-only --only ${short(job.srcKey)}`);
+  const turn = rotationNote(inbox, job);
+  if (turn) notes.push(turn);
   return notes;
 }
 
@@ -428,55 +626,6 @@ function pruneCache(cache) {
 }
 
 // ── check ─────────────────────────────────────────────────────────────────────────────────
-
-/**
- * What `npm run sync` found on the published page of an entry's source: its candidates and the
- * turn that makes it upright (`known: false` when the source is not in the inbox on this PC).
- * @param {Entry} entry
- * @returns {{ known: boolean, candidates: Candidate[], rotation: number }}
- */
-function inboxOf(entry) {
-  const src = entry.data.source?.[0];
-  if (!src) return { known: false, candidates: [], rotation: 0 };
-  const page = firstPage(src.pages);
-  const file = path.join(inboxDirFor(String(src.sha256).toLowerCase()), 'candidates.json');
-  const found = readJson(file, /** @type {{ candidates?: Candidate[], rotations?: Record<string, number> } | null} */ (null));
-  return {
-    known: Boolean(found),
-    candidates: (found?.candidates ?? []).filter((c) => c.page === page),
-    rotation: found?.rotations?.[String(page)] ?? 0,
-  };
-}
-
-/**
- * A note when `rotate` differs from the turn sync found for the published page.
- * @param {ReturnType<typeof inboxOf>} inbox
- * @param {Job} job
- */
-function rotationNote(inbox, job) {
-  if (!inbox.known || inbox.rotation === (job.rotate ?? 0)) return '';
-  return inbox.rotation
-    ? `sync читал стр. ${job.page} повёрнутой на ${inbox.rotation}°, а в записи rotate: ${job.rotate ?? 0} — посмотри, не лежит ли картинка боком`
-    : `sync читал стр. ${job.page} без поворота, а в записи rotate: ${job.rotate} — посмотри, не лежит ли картинка боком`;
-}
-
-/** @param {{ x: number, y: number, w: number, h: number }} a @param {{ x: number, y: number, w: number, h: number }} b */
-const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-
-/**
- * Strong candidates (QR, IIN, phone, e-mail, birth date) that would stay visible: inside the
- * crop and not ≥ 70 % covered by one redact box.
- * @param {Candidate[]} candidates
- * @param {Job} job
- */
-function uncovered(candidates, job) {
-  return candidates.filter(
-    (c) =>
-      STRONG.has(c.kind) &&
-      (!job.crop || overlap(c, job.crop) > 0) &&
-      !job.redact.some((b) => overlap(c, b) >= 0.7 * c.w * c.h),
-  );
-}
 
 /**
  * Text files anywhere under content/ (entries, `_` files, projects, profile).
@@ -511,7 +660,7 @@ function contentTextFiles(dir) {
  * @param {Entry[]} manual entries without a source
  * @param {Invalid[]} invalid entries / media-map items with wrong fields
  * @param {string} contentDir
- * @param {SourceLocator} locator
+ * @param {SourceLocator} locator a read-only one
  */
 function check(jobs, manual, invalid, contentDir, locator) {
   const cache = loadCache();
@@ -520,55 +669,75 @@ function check(jobs, manual, invalid, contentDir, locator) {
   const problems = invalid.map((bad) => `${bad.label}: ${bad.error}`);
   /** @type {string[]} */
   const warnings = [];
+  /** sources whose inbox results are missing / from an older detector (sha12) */
+  const unscanned = new Set();
+  const stale = new Set();
   let folderMissing = false;
 
   for (const job of jobs) {
-    const fix = job.entry ? `npm run media -- --id ${job.label}` : 'npm run media';
+    /** @type {Source | null} */
+    let src = null;
     if (!job.srcKey) problems.push(`${job.label}: нет исходного файла`);
     else if (job.entry && !folderMissing) {
       try {
-        if (!locator.find(job.srcKey)) problems.push(`${job.label}: исходник ${short(job.srcKey)} не найден в папке ачивок`);
+        src = locator.find(job.srcKey);
+        if (!src) problems.push(`${job.label}: исходник ${short(job.srcKey)} не найден в папке ачивок`);
       } catch (e) {
         if (!(e instanceof UserError)) throw e;
         folderMissing = true;
         warnings.push(`папка ачивок не найдена — наличие исходников не проверено (${e.message})`);
       }
     }
+    const docx = (src?.kind ?? (job.srcKey ? manifest.files[job.srcKey]?.ext : null)) === 'docx';
+    const fix = docx
+      ? 'в DOCX нет картинки: нужен скан или скриншот документа (новый файл в папке ачивок → его sha256 первым в source)'
+      : job.entry
+        ? `npm run media -- --id ${job.label}`
+        : 'npm run media';
     const record = cache[rel(job.out)];
     if (!fs.existsSync(job.out)) problems.push(`${job.label}: нет картинки ${rel(job.out)} → ${fix}`);
     else if (record && record !== fingerprint(job)) problems.push(`${job.label}: source/redact/crop/rotate менялись после рендера → ${fix}`);
     else if (!record) warnings.push(`${job.label}: картинка нарисована не на этом ПК или до учёта — перерисуй для уверенности: ${fix}`);
 
+    const inbox = inboxOf(job.srcKey, job.page);
+    const visible = visibleStrong(inbox.candidates, job);
+    for (const c of visible.uncovered) {
+      problems.push(`${job.label}: не закрыто на стр. ${job.page}: ${nameOf(c)} → redact (или keep, если это видно сознательно)`);
+    }
+    for (const c of visible.kept) warnings.push(`${job.label}: видно по keep на стр. ${job.page}: ${nameOf(c)} — так и задумано?`);
     const entry = job.entry;
-    if (!entry) continue;
+    if (!entry || !job.srcKey) continue;
+    if (!inbox.known) unscanned.add(short(job.srcKey));
+    else if (inbox.ocrMissing) {
+      problems.push(`${entry.id}: OCR стр. ${job.page} не выполнен — кандидаты страницы неполные, media её не рисует → npm run sync -- --scan-only --only ${short(job.srcKey)}`);
+    } else if (inbox.stale) stale.add(short(job.srcKey));
     const want = `./media/${entry.id}.webp`;
-    if (entry.data.image === undefined) warnings.push(`${entry.id}: в записи нет image → ${fix} (добавит ${want})`);
-    else if (entry.data.image !== want) warnings.push(`${entry.id}: image = ${entry.data.image}, а media пишет ${want}`);
-    const inbox = inboxOf(entry);
-    if (!job.redact.length && inbox.candidates.length) {
+    if (entry.data.image === undefined) {
+      if (!docx) warnings.push(`${entry.id}: в записи нет image → ${fix} (добавит ${want})`);
+    } else if (entry.data.image !== want) warnings.push(`${entry.id}: image = ${entry.data.image}, а media пишет ${want}`);
+    if (!job.redact.length && !job.keep.length && inbox.candidates.length) {
       const kinds = [...new Set(inbox.candidates.map((c) => KIND_LABEL[c.kind]))].join(', ');
       warnings.push(
         `${entry.id}: redact пуст, а sync нашёл ${inbox.candidates.length} ${plural(inbox.candidates.length, 'кандидат', 'кандидата', 'кандидатов')} (${kinds}) — проверь review-${job.page}.png`,
       );
     }
-    for (const c of uncovered(inbox.candidates, job)) problems.push(`${entry.id}: не закрыт ${KIND_LABEL[c.kind]} (${c.masked}) на стр. ${job.page}`);
     const turn = rotationNote(inbox, job);
     if (turn) warnings.push(`${entry.id}: ${turn}`);
-    const linked = manifest.files[/** @type {string} */ (job.srcKey)]?.items.some((it) => it.status === 'entry' && it.entry === entry.id);
-    if (!linked) warnings.push(`${entry.id}: не привязан в манифесте → npm run sync -- --link ${short(/** @type {string} */ (job.srcKey))} --entry ${entry.id} --pages ${entry.data.source?.[0]?.pages || job.page}`);
+    const linked = manifest.files[job.srcKey]?.items.some((it) => it.status === 'entry' && it.entry === entry.id);
+    if (!linked) warnings.push(`${entry.id}: не привязан в манифесте → npm run sync -- --link ${short(job.srcKey)} --entry ${entry.id} --pages ${entry.data.source?.[0]?.pages || job.page}`);
   }
+  if (stale.size) warnings.push(`кандидаты ${stale.size} ${plural(stale.size, 'источника', 'источников', 'источников')} посчитаны старой версией детектора (${[...stale].join(', ')}) → npm run sync -- --scan-only --all`);
+  if (unscanned.size) problems.push(`sync не проверял на этом ПК: ${[...unscanned].join(', ')} — redact не с чем сверить, media их не рисует → npm run sync -- --scan-only --only <sha12>`);
+  for (const issue of manifestIssues(manifest)) warnings.push(`манифест: ${short(issue.sha256)} ${issue.text} → команды в npm run sync -- --status`);
   for (const entry of manual) {
     const img = entry.data.image;
     if (typeof img === 'string' && !fs.existsSync(path.resolve(path.dirname(entry.file), img))) problems.push(`${entry.id}: нет файла ${img}`);
   }
-  // every text file under content/ is public once committed: draft leftovers anywhere are a leak
+  // every text file under content/ is public once committed
   for (const file of contentTextFiles(contentDir)) {
-    const name = displayPath(contentDir, file);
-    if (DRAFT_MARK.test(fs.readFileSync(file, 'utf8'))) {
-      problems.push(`content/${name}: остались строки черновика (текст документа, заметки кандидатов) — удали их; черновики держи в .private/drafts/`);
-    } else if (path.basename(file).startsWith('_')) {
-      warnings.push(`content/${name}: файл на «_» сайт не показывает, но git его закоммитит — черновикам место в .private/drafts/`);
-    }
+    const name = `content/${displayPath(contentDir, file)}`;
+    if (path.basename(file).startsWith('_')) problems.push(`${name}: файл на «_» сайт не показывает, но git его закоммитит — черновикам место в .private/drafts/`);
+    for (const leak of leaksIn(file)) problems.push(`${name}: ${leak}`);
   }
 
   console.log(color.bold('Проверка картинок'));

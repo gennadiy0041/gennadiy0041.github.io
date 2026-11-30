@@ -4,8 +4,9 @@
  *
  * It is a ready-to-fill frontmatter in the shape of src/content.config.ts (every text field
  * as { ru, en }), with the source hash, the candidate redaction boxes and — as YAML comments —
- * the page text with private data already masked. Drafts never go to content/ directly:
- * the reviewer fills facts from the document and saves content/achievements/<id>.md.
+ * the page text with private data already masked. Drafts never go to content/: the reviewer
+ * writes content/achievements/<id>.md from its fields only (YAML comments are public too, and
+ * `npm run media` refuses an entry that still has draft lines).
  */
 import { KIND_LABEL, categoriesIn, datesIn, hintPages } from './detect.mjs';
 import { plural, today } from './util.mjs';
@@ -25,6 +26,7 @@ const LEVELS = 'international | national | regional | city | university | school
  * @param {number} d.pictures pictures embedded in a DOCX/PPTX
  * @param {import('./detect.mjs').DocHint[]} d.hints what the pages look like (see detect.docHints)
  * @param {Map<number, import('./geometry.mjs').Turn>} d.rotations pages that read upright only after a clockwise turn
+ * @param {number[]} d.ocrMissing pages OCR could not read (no text, incomplete candidates)
  */
 export function buildDraft(d) {
   const allLines = d.texts.flatMap((t) => t.lines);
@@ -37,9 +39,13 @@ export function buildDraft(d) {
   const out = [
     '---',
     `# Черновик из npm run sync, ${today()}. Источник ${sha12} · ${d.ext} · ${d.pages} стр.`,
-    '# Факты — только из документа, все тексты на RU и EN. Проверь redact по review-*.png, затем сохрани',
-    '# как content/achievements/<id>.md (id: yyyy-коротко-латиницей) и выполни npm run media. См. docs/SYNC.md.',
+    '# Факты — только из документа, все тексты на RU и EN. Проверь redact по review-*.png. Запись —',
+    '# content/achievements/<id>.md (id: yyyy-коротко-латиницей): перенеси туда только поля, без комментариев «#» (и хвостов у redact).',
+    '# Кандидат, которого видно сознательно (QR на сайт конкурса), — перенеси его пункт из redact в keep (docs/SYNC.md, шаг 5).',
   ];
+  if (d.ocrMissing.length) {
+    out.push(`# OCR не выполнен: стр. ${d.ocrMissing.join(', ')} — текста и кандидатов из OCR тут нет, media такие страницы не рисует. Повтори: npm run sync -- --only ${sha12}`);
+  }
   for (const h of d.hints) {
     const where = hintPages(h, d.pages);
     out.push(`# Подсказка: ${where ? `${where}: ` : ''}${h.text}. Не публикуем → npm run sync -- --hide ${sha12} --reason ${h.reason}${where ? ` --pages …` : ''}`);
@@ -56,6 +62,7 @@ export function buildDraft(d) {
     'event: { ru: "", en: "" }',
     'issuer: { ru: "", en: "" }',
     'date: ""  # YYYY | YYYY-MM | YYYY-MM-DD',
+    'dateApprox: false  # true — даты на документе нет, год взят из контекста (на сайте «≈ 2024»)',
     `category: ${cats.length === 1 ? `${cats[0]}  # угадано по тексту — проверь` : `other  # ${CATEGORIES}`}`,
     `level: unknown  # ${LEVELS}`,
     'result: { ru: "", en: "" }',

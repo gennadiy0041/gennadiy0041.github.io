@@ -50,9 +50,13 @@ export const SUPPORTED = /** @type {Record<string, SourceKind>} */ ({
  */
 /** @typedef {Record<string, SourceRecord>} SourcesMap */
 
+/** System files that are never sources (Windows names are case-insensitive: "Desktop.ini", "thumbs.db"). */
+const JUNK = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 /** @param {string} name */
-const isJunk = (name) =>
-  name === 'desktop.ini' || name === 'Thumbs.db' || name === '.DS_Store' || name.startsWith('~$') || name.toLowerCase().endsWith('.tmp');
+const isJunk = (name) => {
+  const n = name.toLowerCase();
+  return JUNK.has(n) || n.startsWith('~$') || n.endsWith('.tmp');
+};
 
 /** @param {string} p */
 export const extOf = (p) => path.extname(p).slice(1).toLowerCase();
@@ -72,7 +76,7 @@ export function walkSources(dir) {
     for (const e of entries) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) visit(p);
+        if (!SKIP_DIRS.has(e.name.toLowerCase())) visit(p);
         continue;
       }
       if (!e.isFile() || isJunk(e.name)) continue;
@@ -131,8 +135,8 @@ export function indexSources(dir) {
   return { bySha, unsupported, fileCount: files.length };
 }
 
-/** @param {Map<string, Source>} bySha */
-export function saveSourcesMap(bySha) {
+/** @param {Map<string, Source>} bySha @returns {SourcesMap} */
+function toSourcesMap(bySha) {
   /** @type {SourcesMap} */
   const map = {};
   for (const s of [...bySha.values()].sort((a, b) => a.rel.localeCompare(b.rel))) {
@@ -146,7 +150,12 @@ export function saveSourcesMap(bySha) {
       ...(s.also.length ? { also: s.also } : {}),
     };
   }
-  writeJson(PRIVATE.sources, map);
+  return map;
+}
+
+/** @param {Map<string, Source>} bySha */
+export function saveSourcesMap(bySha) {
+  writeJson(PRIVATE.sources, toSourcesMap(bySha));
 }
 
 /** @returns {SourcesMap} */
@@ -199,12 +208,17 @@ function stillValid(r) {
 
 /**
  * Finds sources by hash through `.private/sources.json`; when a record is missing or stale
- * (file moved, edited, map absent) the folder is re-indexed once and the map rewritten.
+ * (file moved, edited, map absent) the folder is re-indexed once and the map rewritten —
+ * or, with `save: false` (read-only checks), only kept in memory.
  */
 export class SourceLocator {
-  /** @param {string} [sourceDir] explicit achievements folder (else $ACHIEVEMENTS_DIR / the mask) */
-  constructor(sourceDir) {
+  /**
+   * @param {string} [sourceDir] explicit achievements folder (else $ACHIEVEMENTS_DIR / the mask)
+   * @param {{ save?: boolean }} [o]
+   */
+  constructor(sourceDir, o = {}) {
     this.sourceDir = sourceDir;
+    this.save = o.save ?? true;
     this.map = loadSourcesMap();
     this.reindexed = false;
   }
@@ -219,8 +233,8 @@ export class SourceLocator {
     if (!this.reindexed) {
       this.reindexed = true;
       const { bySha } = indexSources(findSourceDir(this.sourceDir));
-      saveSourcesMap(bySha);
-      this.map = loadSourcesMap();
+      if (this.save) saveSourcesMap(bySha);
+      this.map = toSourcesMap(bySha);
       const fresh = this.map[sha256];
       if (fresh) return sourceFromRecord(sha256, fresh);
     }
