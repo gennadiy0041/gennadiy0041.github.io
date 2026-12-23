@@ -131,6 +131,18 @@
         }
       ]
     },
+    "0eb3315b5210d2f0377c6d25866b1d44d2f86154aab3ec6111412972e3404dce": {
+      "ext": "pdf",
+      "pages": 1,
+      "firstSeen": "2026-12-23",
+      "items": [
+        {
+          "pages": "all",
+          "status": "entry",
+          "entry": "2026-national-founder-cup-finalist"
+        }
+      ]
+    },
     "10114dc1f1904db78b3fdd8c66f1f81c84b35f469fed70be47383d1b9bccc5cc": {
       "ext": "pdf",
       "pages": 1,
@@ -140,6 +152,18 @@
           "pages": "1",
           "status": "hidden",
           "reason": "not-achievement"
+        }
+      ]
+    },
+    "1015f720253c5e32452f27008b3b1b07f4226233198a4ae9069a4c8e6f004754": {
+      "ext": "jpeg",
+      "pages": 1,
+      "firstSeen": "2026-12-23",
+      "items": [
+        {
+          "pages": "all",
+          "status": "entry",
+          "entry": "2026-it-fest-turing-arena-2nd"
         }
       ]
     },
@@ -936,6 +960,18 @@
           "pages": "all",
           "status": "entry",
           "entry": "2025-sunkar-universiade-basketball-2nd"
+        }
+      ]
+    },
+    "805303fc8851793b0be4caa31bc6dd3aa1620d56a51f831fa971f473e269706d": {
+      "ext": "png",
+      "pages": 1,
+      "firstSeen": "2026-12-23",
+      "items": [
+        {
+          "pages": "all",
+          "status": "entry",
+          "entry": "2026-orleu-hack-online"
         }
       ]
     },

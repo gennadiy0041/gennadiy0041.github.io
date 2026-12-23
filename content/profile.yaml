@@ -10,19 +10,19 @@ main:
     en: "I study at Abai Myrzakhmetov Kokshetau University, build AI products, take them to hackathons and startup contests, and speak at research conferences."
   about:
     ru:
-      - "Делаю AI-продукты и довожу их до защиты: сам пишу техзадание и собираю прототип вместе с ИИ-агентами. Так за 24 часа в одиночку появился Overrule на хакатоне Business Cup 2.0, а с командой Enactus Myrzakhmetov — Tamyr, который вышел в финал National Founder Cup 2026. На областном конкурсе AQMOLA POWER 2024 получил III место в направлении IT."
+      - "Делаю AI-продукты и довожу их до защиты: сам пишу техзадание и собираю прототип вместе с ИИ-агентами. Так за 24 часа в одиночку появился Overrule на хакатоне Business Cup 2.0, а с командой Enactus Myrzakhmetov — Tamyr, который вышел в финал National Founder Cup 2026. На областном конкурсе AQMOLA POWER 2024 получил III место в направлении IT, а в декабре 2026 года с командой — диплом II степени на «Turing Arena» IT FEST 2026 в Астане."
       - "Учусь на третьем курсе Кокшетауского университета имени Абая Мырзахметова по программе «Безопасность жизнедеятельности и защита окружающей среды», до этого окончил колледж «Арна» по специальности «Защита в чрезвычайных ситуациях». В 2026 году семестр учился по обмену в Universitas Negeri Surabaya в Индонезии."
       - "Участвую в научных конференциях по пожарной безопасности и охране окружающей среды. В свободное время — баскетбол и бег."
     en:
-      - "I build AI products and take them all the way to a defence: I write the spec myself and assemble the prototype together with AI coding agents. That is how I built Overrule solo in 24 hours at the Business Cup 2.0 hackathon, and how our Enactus Myrzakhmetov team made Tamyr, which reached the National Founder Cup 2026 final. At the regional AQMOLA POWER 2024 contest I took third place in the IT track."
+      - "I build AI products and take them all the way to a defence: I write the spec myself and assemble the prototype together with AI coding agents. That is how I built Overrule solo in 24 hours at the Business Cup 2.0 hackathon, and how our Enactus Myrzakhmetov team made Tamyr, which reached the National Founder Cup 2026 final. At the regional AQMOLA POWER 2024 contest I took third place in the IT track, and in December 2026 our team received a 2nd-degree diploma at the Turing Arena of IT FEST 2026 in Astana."
       - "I am a third-year student at Abai Myrzakhmetov Kokshetau University in Life Safety and Environmental Protection; before that I graduated from Arna Higher College in emergency protection. In 2026 I spent a semester on exchange at Universitas Negeri Surabaya in Indonesia."
       - "I take part in research conferences on fire safety and environmental protection. Outside of that — basketball and running."
   location: { ru: "Кокшетау, Казахстан", en: "Kokshetau, Kazakhstan" }
   heroPhotos:
-    - { src: "./media/hero-talk.webp", alt: { ru: "Геннадий задаёт вопрос с микрофоном в университетском зале", en: "Gennadiy asking a question with a microphone in a university hall" } }
-    - { src: "./media/hero-stage.webp", alt: { ru: "Защита проекта на сцене AQMOLA POWER", en: "Pitching a project on the AQMOLA POWER stage" } }
-    - { src: "./media/hero-finish.webp", alt: { ru: "С медалью финишёра после ночного забега", en: "With a finisher medal after a night run" } }
-  aboutPhoto: { src: "./media/about.webp", alt: { ru: "Портрет Геннадия Козлова", en: "Portrait of Gennadiy Kozlov" } }
+    - { src: "./media/hero-suit.webp", alt: { ru: "Геннадий в костюме в спортивном зале под баскетбольным щитом", en: "Gennadiy in a suit in a sports hall under a basketball backboard" } }
+    - { src: "./media/hero-build-day.webp", alt: { ru: "Геннадий за ноутбуком среди участников Claude Code Build Day", en: "Gennadiy at a laptop among the participants of Claude Code Build Day" } }
+    - { src: "./media/hero-hackathon.webp", alt: { ru: "Геннадий за рабочим местом между мониторами", en: "Gennadiy at a workstation between monitors" } }
+  aboutPhoto: { src: "./media/about.webp", alt: { ru: "Геннадий в костюме у баскетбольного кольца", en: "Gennadiy in a suit by a basketball hoop" } }
   education:
     - title: { ru: "Безопасность жизнедеятельности и защита окружающей среды, бакалавриат", en: "Life Safety and Environmental Protection, BSc" }
       place: { ru: "Кокшетауский университет им. Абая Мырзахметова", en: "Abai Myrzakhmetov Kokshetau University" }

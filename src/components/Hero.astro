@@ -1,6 +1,6 @@
 ---
 import { Picture } from 'astro:assets';
-import { getAchievements, getProfile, groupOf } from '../lib/data';
+import { getAchievements, getProfile } from '../lib/data';
 import { dateKey, loc, localizePath, useT, type Lang } from '../i18n';
 
 interface Props {
@@ -16,10 +16,10 @@ const phrases = profile.typed[lang];
 const photos = profile.heroPhotos.slice(0, 3);
 const posters = import.meta.glob<{ default: ImageMetadata }>('../assets/hero-poster.webp', { eager: true });
 const poster = Object.values(posters)[0]?.default;
-// Three strongest documented wins: startups & hackathons first, then newest.
+// The three newest of the strongest documented wins (featured and on the podium).
 const proof = (await getAchievements())
   .filter((a) => a.data.featured && a.data.podium)
-  .sort((a, b) => Number(groupOf(b) === 'startup') - Number(groupOf(a) === 'startup') || dateKey(b.data.date).localeCompare(dateKey(a.data.date)))
+  .sort((a, b) => dateKey(b.data.date).localeCompare(dateKey(a.data.date)))
   .slice(0, 3);
 const cv = `/cv/gennadiy-kozlov-${lang}.pdf`;
 ---

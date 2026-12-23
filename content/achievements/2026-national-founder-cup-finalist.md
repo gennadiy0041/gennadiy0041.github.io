@@ -16,23 +16,19 @@ result:
   ru: Финалист
   en: Finalist
 description:
-  ru: С командой ENACTUS MYRZAKHMETOV и проектом Tamyr (смартфон как датчик состояния станка) прошёл онлайн-отбор National Founder Cup 2026; команда вышла в финал в Шымкенте, а на его имя выписан сертификат TIGERZ NUET на скидку с пометкой «Финалисту хакатона».
-  en: Passed the online selection of National Founder Cup 2026 with the ENACTUS MYRZAKHMETOV team and Tamyr, a smartphone-based machine condition sensor; the team reached the final in Shymkent, and a TIGERZ NUET discount certificate marked 'to a finalist of the hackathon' was issued in his name.
+  ru: С командой ENACTUS MYRZAKHMETOV и проектом Tamyr (смартфон как датчик состояния станка) прошёл онлайн-отбор и вышел в финал National Founder Cup 2026 в Шымкенте. Сертификат финалиста выдан «за выдающееся выступление и выход в финал».
+  en: With the ENACTUS MYRZAKHMETOV team and Tamyr, a smartphone-based machine condition sensor, passed the online selection and reached the final of National Founder Cup 2026 in Shymkent. The finalist certificate was issued "for outstanding performance and reaching the finals".
 podium: true
 featured: true
 project: tamyr
 source:
+  - sha256: 0eb3315b5210d2f0377c6d25866b1d44d2f86154aab3ec6111412972e3404dce
+    pages: "1"
   - sha256: a5b07daa94c67d3ca9243bda14d1aa155f4b24d1046cbf671e88d364616ecc5e
     pages: "1"
-redact:
-  - page: 1
-    x: 0.0844
-    y: 0.8961
-    w: 0.1796
-    h: 0.0338
-    kind: phone
+redact: []
 imageAlt:
-  ru: Именной сертификат TIGERZ NUET на скидку финалисту хакатона National Founder Cup 2026 (Шымкент)
-  en: TIGERZ NUET personal discount certificate for a finalist of the National Founder Cup 2026 hackathon (Shymkent)
+  ru: Сертификат финалиста National Founder Cup 2026 (Шымкент) на имя Геннадия Козлова
+  en: National Founder Cup 2026 (Shymkent) finalist certificate issued to Gennadiy Kozlov
 image: ./media/2026-national-founder-cup-finalist.webp
 ---
