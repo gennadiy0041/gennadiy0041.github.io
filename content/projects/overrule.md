@@ -43,7 +43,7 @@ gallery:
   - { src: ./media/overrule/3.webp, caption: { ru: "Разбор: 5.5x был верным — ложная тревога стоит баллов", en: "Review: 5.5x was right, and a false alarm costs points" } }
   - { src: ./media/overrule/4.webp, caption: { ru: "Одна из 923 страниц «Заменит ли ИИ…?»", en: "One of 923 “Will AI replace…?” pages" } }
 size: lg
-order: 2
+order: 5
 featured: true
 achievements: [ 2026-business-cup-overrule ]
 ---

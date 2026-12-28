@@ -38,8 +38,8 @@ gallery:
   - { src: ./media/tamyr/2.webp, caption: { ru: "Событие демо-цеха в живом продукте: что отклонилось, что сделать и объяснение ИИ", en: "An event in the live product's demo workshop: what deviated, what to do and the AI explanation" } }
   - { src: ./media/tamyr/3.webp, caption: { ru: "Дашборд демо-цеха: пять станков-симуляторов, у двигателя М-4 индекс 36 и открытое событие", en: "Demo workshop dashboard: five simulated machines, motor M-4 at 36 with an open event" } }
   - { src: ./media/tamyr/4.webp, caption: { ru: "Слайд онлайн-отбора: индекс в одном тесте — вибрация ×3 даёт тревогу, ×1,9 — нет (синтетический сигнал)", en: "Online-round slide: the index in one test — ×3 vibration triggers an alarm, ×1.9 does not (synthetic signal)" } }
-size: xl
-order: 1
+size: sm
+order: 6
 featured: true
 achievements: [ 2026-national-founder-cup-finalist ]
 ---

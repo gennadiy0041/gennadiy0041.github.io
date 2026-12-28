@@ -39,7 +39,7 @@ gallery:
   - { src: ./media/sezim/3.webp, caption: { ru: "Четыре состояния и модель: четыре канала по 50 % дают ≈ 94 % — расчёт, а не замер", en: "Four states, and the model: four channels at 50% each give ≈ 94%, a calculation rather than a measurement" } }
   - { src: ./media/sezim/4.webp, caption: { ru: "Методика испытаний: четыре этапа с критериями, заданными до испытаний; результатов пока нет", en: "Test method: four stages with pass criteria set before any testing; no results yet" } }
 size: sm
-order: 9
+order: 12
 featured: false
 achievements: []
 ---

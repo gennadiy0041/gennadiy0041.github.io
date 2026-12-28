@@ -1,48 +1,46 @@
 ---
 name: "Qalyp"
-tagline: { ru: "Проверка курсовых и дипломных по методичке конкретного вуза с помощью ИИ — для студентов и нормоконтролёров Казахстана", en: "Checks term papers and theses against each university's style guide with AI — for students and reviewers in Kazakhstan" }
-event: { ru: "StartUp Battle — IT FEST 2026 (заявка)", en: "StartUp Battle — IT FEST 2026 (application)" }
-date: 2026-11-18
-period: { ru: "сентябрь–ноябрь 2026", en: "September–November 2026" }
-status: { ru: "MVP работает онлайн", en: "MVP live online" }
-result: { ru: "", en: "" }
-team: { ru: "Команда из двух человек: он делает продукт и код, второй участник — дизайн и питч", en: "A two-person team: he builds the product and the code; his teammate handles design and the pitch" }
-problem: { ru: "В Казахстане нет единого государственного стандарта оформления дипломных работ: правила задаёт каждый вуз своей методичкой, нормоконтролёр сверяет с ней работу вручную в самом конце, перед защитой, и без исправления замечаний к защите не допускают. При этом студенты пишут с ИИ, а языковые модели выдумывают источники: в исследовании 2026 года GPT-5.3 без поиска выдумал 27% ссылок по нейрореанимации.", en: "Kazakhstan has no single national standard for formatting theses: each university sets its own rules in a style guide, a reviewer checks every paper against it by hand at the very end, just before the defence, and a student cannot defend until the remarks are fixed. Meanwhile students write with AI, and language models make up references: in a 2026 study, 27% of the neurocritical-care citations GPT-5.3 produced without web search were fabricated." }
+tagline: { ru: "Проверяет студенческую работу до сдачи: оформление по методичке вуза, источники и законы Казахстана", en: "Checks a student paper before it is handed in: formatting by the university's guideline, sources and laws of Kazakhstan" }
+event: { ru: "Пилот в Кокшетауском университете имени Абая Мырзахметова", en: "Pilot at Abai Myrzakhmetov Kokshetau University" }
+date: 2026-12-02
+period: { ru: "сентябрь–декабрь 2026", en: "September–December 2026" }
+status: { ru: "Бесплатный пилот в университете до 30 июня 2027", en: "Free pilot at a university until 30 June 2027" }
+result: { ru: "Победа на AI Pizza Pitch", en: "Won AI Pizza Pitch" }
+team: { ru: "Геннадий, вместе с ИИ-агентом Claude Code, который написал почти весь код", en: "Gennadiy, with the Claude Code AI agent, which wrote almost all of the code" }
+problem: { ru: "Работу часто возвращают из-за полей, списка источников или закона, который уже не действует. У каждого вуза своя методичка, и проверяют по ней вручную. Чат-бот при этом может уверенно назвать источник или статью закона, которых нет.", en: "Papers are often sent back because of margins, the reference list or a law that is no longer in force. Every university has its own guideline, and staff compare papers with it by hand. A chatbot, meanwhile, can confidently name a source or an article of law that does not exist." }
 did:
   ru: |
-    - В сентябре 2026 собрал в Claude первую версию — одностраничный прототип, который проверял .docx прямо в браузере, а в ноябре вместе с ИИ-агентом Claude Code превратил его в веб-приложение на Node.js с сервером, автотестами и деплоем на Railway.
-    - Сделал проверку оформления кодом, без ИИ, чтобы результат был повторяемым: программа читает разметку .docx и ищет 38 видов замечаний — поля во всех разделах, шрифт, интервалы, отступы, заголовки, подписи рисунков и таблиц (в том числе казахские «Сурет 1», «1-кесте»), нумерацию страниц, список источников и ссылки в тексте. Автоисправление сохраняет новый .docx и не отдаёт файл, если после правок не сошлись текст, формулы, таблицы или рисунки.
-    - Превратил методичку в правила: Claude Opus 5.5 выписывает из неё требования к оформлению с дословной цитатой и пунктом, код проверяет, что цитата действительно есть в тексте и значение в допустимых пределах, а включает профиль только человек. Так собрал библиотеку профилей 7 вузов Казахстана из их открытых методичек; вузами профили не утверждены.
-    - Добавил проверку смысла и источников: ИИ смотрит, есть ли во введении цель, задачи, объект, предмет и методы и отвечает ли заключение на задачи, — всё найденное подтверждает цитатой. Список литературы сервер сверяет с Crossref, OpenAlex и adilet.zan.kz, ИИ отмечает признаки подделки, а человек видит «Высокий риск — проверьте вручную»; на предварительном замере по 185 записям так помечено 54% выдуманных источников при 2,3% ложных тревог.
-    - Для нормоконтролёра сделал режим с решением «подтверждаю / не согласен» по каждому замечанию и протоколом в PDF, а также проверку группы: до 60 работ за раз, кодом в браузере, с таблицей, частыми нарушениями и выгрузкой в CSV.
-    - Файл работы не покидает браузер: на сервер уходят только введение, заключение и список источников — без ФИО с титульного листа, e-mail и телефонов и только после согласия пользователя. Модель выбрал по замерам: из трёх моделей Claude Opus 5.5 находит в 1,6 раза больше правил методички, чем две другие (предварительно).
+    - Оформление проверяет обычный код прямо в браузере: студент открывает .docx, выбирает правила вуза и сразу видит замечания, у большинства указан пункт методички. Поля, шрифт, интервалы, отступы и подписи можно исправить автоматически и сохранить новую копию.
+    - ИИ читает методичку вуза один раз и выписывает правила с цитатами. Человек может их проверить.
+    - Законы: ссылки на нормы сверяются с 333 актами Казахстана и их датами. Если акт утратил силу, программа называет действующий.
+    - Источники: отдельная проверка ищет записи в Crossref, OpenAlex и собственном индексе из 195 756 казахстанских записей.
+    - С согласия студента ИИ читает введение, заключение и список источников и даёт подсказки. Они помечены как подсказки ИИ, решение принимает человек.
   en: |
-    - Built the first version in Claude in September 2026 — a single-page prototype that checked a .docx right in the browser — and in November turned it, together with the Claude Code AI agent, into a Node.js web app with a server, automated tests and a Railway deployment.
-    - Made formatting a job for code, not AI, so results are repeatable: the app reads the .docx markup and looks for 38 kinds of issues — margins in every section, fonts, spacing, indents, headings, figure and table captions (Kazakh ones included), page numbers, the reference list and in-text citations. Auto-fix saves a new .docx and withholds it if the text, formulas, tables or images no longer match the original.
-    - Turned style guides into rules: Claude Opus 5.5 pulls formatting requirements out of a guide, each with a verbatim quote and clause number; code confirms each quote is really in the text and each value is within sane limits, and only a person can switch a profile on. That is how the library of profiles for 7 universities in Kazakhstan was built from their public style guides; the universities have not approved them.
-    - Added content and reference checks: AI looks at whether the introduction states the aim, objectives, object, subject and methods and whether the conclusion answers the objectives, quoting the text for everything it finds. The server matches the reference list against Crossref, OpenAlex and adilet.zan.kz, AI notes signs of a made-up entry, and a person sees “High risk — check manually”; in a preliminary test on 185 entries, 54% of made-up references were flagged at a 2.3% false-alarm rate.
-    - Built a reviewer mode with a confirm-or-disagree decision on every finding and a PDF protocol, plus a group check of up to 60 papers at once, run by code in the browser, with a table, the most common issues and CSV export.
-    - The paper file never leaves the browser: only the introduction, conclusion and reference list reach the server, with the title-page names, e-mails and phone numbers removed, and only after the user agrees. The model was chosen by measurement: in preliminary tests Opus 5.5 found 1.6 times more style-guide rules than the other two Claude models.
-outcome: { ru: "Qalyp работает онлайн без регистрации, код — в публичном репозитории на GitHub; проверка оформления, автоисправление и проверка группы идут прямо в браузере, без ИИ. К StartUp Battle — IT FEST 2026 (категория «Студенты») подготовлены дек, бизнес-план, Lean Canvas, разбор конкурентов и AI-карта. Замеры качества ИИ предварительные — эталон методичек ещё проверяет человек, а точность на настоящих работах в сравнении с нормоконтролёром пока не измерена.", en: "Qalyp runs online with no sign-up, and the code is in a public GitHub repository; the formatting check, auto-fix and group check run right in the browser, without AI. For StartUp Battle — IT FEST 2026 (Students category), a deck, business plan, Lean Canvas, competitor review and AI map have been prepared. The AI figures are preliminary until a person finishes checking the style-guide benchmark, and accuracy on real papers against a human reviewer has not been measured yet." }
-stack: [ "JavaScript", "Node.js", "Express", "Claude API", "OOXML (.docx)", "JSZip", "Crossref API", "OpenAlex API", "Railway", "Claude Code" ]
+    - Plain code checks the formatting right in the browser: the student opens a .docx, chooses the university's rules and sees the remarks at once, most of them with a clause of the guideline. Margins, fonts, spacing, indents and captions can be corrected automatically and saved as a new copy.
+    - AI reads a university's guideline once and writes out the rules with quotes. A person can check them.
+    - Laws: legal citations are compared with 333 acts of Kazakhstan and their dates. If an act is no longer in force, the program names the one that is.
+    - Sources: a separate check looks for the records in Crossref, OpenAlex and its own index of 195,756 records from Kazakhstan.
+    - If the student agrees, AI reads the introduction, the conclusion and the reference list and gives hints. They are marked as AI hints, and a person decides.
+outcome: { ru: "Со 2 декабря 2026 года Qalyp открыт в учебной системе Кокшетауского университета имени Абая Мырзахметова, это бесплатный пилот. С 3 по 17 декабря было 19 проверок; сколько людей ими воспользовалось, неизвестно. Результаты замеров открыты вместе с промахами: поддельный источник программа пока замечает чуть чаще чем в половине случаев.", en: "Since 2 December 2026 Qalyp has been open in the learning system of Abai Myrzakhmetov Kokshetau University as a free pilot. There were 19 checks from 3 to 17 December; the number of people is unknown. The test results are public together with the misses: so far the program notices a fake source only slightly more than half of the time." }
+stack: [ "JavaScript", "Node.js", "Express", "Claude API", "OOXML (.docx)", "Crossref API", "OpenAlex API", "Railway", "Claude Code" ]
 metrics:
-  - { value: "43 → 80", label: { ru: "балл примера курсовой до и после автоисправления", en: "sample term paper score before and after auto-fix" } }
-  - { value: "61/68", label: { ru: "параметров оформления ИИ нашёл в 7 методичках без единой ошибки (предварительный замер)", en: "formatting values AI found in 7 style guides, none of them wrong (preliminary test)" } }
-  - { value: "7", label: { ru: "вузов Казахстана в библиотеке профилей — из их открытых методичек", en: "universities in Kazakhstan in the profile library, built from their public style guides" } }
-  - { value: "≈ $0.43", label: { ru: "и около 2 минут работы ИИ на профиль нового вуза", en: "and about 2 minutes of AI time per new university profile" } }
+  - { value: "164/166", label: { ru: "ошибочных ссылок на закон замечено, на 686 верных ни одной красной пометки (тот же набор, на котором код поправляли)", en: "faulty legal citations noticed, no red mark on 686 correct ones (the same set the code was corrected on)" } }
+  - { value: "54/98", label: { ru: "поддельных источников замечено; из 56 тревог верны 54", en: "fake sources noticed; 54 of 56 alarms were right" } }
+  - { value: "61/68", label: { ru: "параметров оформления ИИ нашёл в 7 методичках, ошибочных нет", en: "formatting values AI found in 7 guidelines, none of them wrong" } }
+  - { value: "333", label: { ru: "закона Казахстана с датами, 31 352 статьи", en: "acts of Kazakhstan with their dates, 31,352 articles" } }
 links:
-  - { label: { ru: "Живой продукт", en: "Live product" }, url: "https://qalyp-web-production.up.railway.app", kind: demo }
-  - { label: { ru: "Код на GitHub", en: "Code on GitHub" }, url: "https://github.com/gennadiy0041/qalyp", kind: repo }
-  - { label: { ru: "Страница StartUp Battle — IT FEST 2026", en: "StartUp Battle — IT FEST 2026 page" }, url: "https://itfest.kz/ready-solutions/", kind: event }
+  - { label: { ru: "Открыть Qalyp", en: "Open Qalyp" }, url: "https://qalyp.up.railway.app", kind: demo }
+  - { label: { ru: "Проверить ответ ИИ: действует ли закон", en: "Citation Desk: is this law still in force?" }, url: "https://qalyp.up.railway.app/agent/", kind: demo }
+  - { label: { ru: "Замеры вместе с промахами", en: "Test results, misses included" }, url: "https://qalyp.up.railway.app/proof", kind: link }
+  - { label: { ru: "Видео, 2:36, на английском", en: "Video, 2:36" }, url: "https://youtu.be/cqhUfmyHU1k", kind: video }
 cover: ./media/qalyp/cover.webp
-coverAlt: { ru: "Отчёт Qalyp по встроенному примеру курсовой: 43 из 100, 11 ошибок и 8 предупреждений, кнопка «Исправить оформление» и штамп «Предварительная проверка — решение принимает нормоконтролёр»", en: "Qalyp report on the built-in sample term paper: 43 out of 100, 11 errors and 8 warnings, a ‘Fix formatting’ button and a ‘Preliminary check — the reviewer decides’ stamp" }
+coverAlt: { ru: "Главная страница Qalyp: пример фразы со ссылкой на Налоговый кодекс 2017 года и ответ «Утратил силу»", en: "Qalyp home page in Russian: a sentence that cites the 2017 Tax Code and the answer ‘No longer in force’" }
 gallery:
-  - { src: ./media/qalyp/1.webp, caption: { ru: "Тот же пример после автоисправления: 80 из 100, поля, нумерация страниц и шрифт — по профилю", en: "The same sample after auto-fix: 80 out of 100, with margins, page numbering and font matching the profile" } }
-  - { src: ./media/qalyp/2.webp, caption: { ru: "Правила из методички AlmaU, собранные ИИ: у каждого цитата и пункт, включает профиль человек", en: "Rules AI extracted from AlmaU's style guide, each with a quote and clause; a person switches the profile on" } }
-  - { src: ./media/qalyp/3.webp, caption: { ru: "Режим нормоконтролёра: решение по каждому замечанию и протокол в PDF", en: "Reviewer mode: a decision on every finding and a PDF protocol" } }
-  - { src: ./media/qalyp/4.webp, caption: { ru: "Проверка группы — кодом, без ИИ: таблица, частые нарушения, CSV (пример до и после исправления)", en: "Group check by code, no AI: a table, common issues and CSV (the sample before and after the fix)" } }
-size: sm
-order: 3
+  - { src: ./media/qalyp/2.webp, caption: { ru: "Citation Desk: вставляешь ответ чат-бота и видишь, какие законы в нём уже не действуют", en: "Citation Desk: paste a chatbot answer and see which laws in it are no longer in force" } }
+  - { src: ./media/qalyp/3.webp, caption: { ru: "Замена из базы: старая и действующая статья рядом, принимает или отклоняет человек", en: "A replacement from the database: the old and the current article side by side; a person accepts or dismisses it" } }
+  - { src: ./media/qalyp/1.webp, caption: { ru: "Открытые замеры: что измерено, на каких данных и чего числа не говорят", en: "Open test results: what was measured, on which data, and what the numbers do not say" } }
+size: xl
+order: 1
 featured: true
 achievements: []
 ---

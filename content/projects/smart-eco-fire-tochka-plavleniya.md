@@ -37,7 +37,7 @@ gallery:
   - { src: ./media/smart-eco-fire-tochka-plavleniya/3.webp, caption: { ru: "Кадр ролика: при 260 °C ПЭТ плавится и становится сырьём для волокна, плёнки и новой тары", en: "Video frame: at 260 °C PET melts and becomes raw material for fibre, film and new packaging" } }
   - { src: ./media/smart-eco-fire-tochka-plavleniya/4.webp, caption: { ru: "Лист озвучки ролика, где он указан чтецом: первые 9 из 18 реплик с таймкодами", en: "The video's voice-over sheet, which names him as the narrator: the first 9 of 18 timed lines" } }
 size: sm
-order: 11
+order: 15
 featured: false
 achievements: []
 ---

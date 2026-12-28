@@ -39,7 +39,7 @@ gallery:
   - { src: ./media/nuks-digital/3.webp, caption: { ru: "Динамика по шести доменам за 8 занятий (демо-данные)", en: "Progress across six domains over 8 sessions (demo data)" } }
   - { src: ./media/nuks-digital/4.webp, caption: { ru: "Схема из демо-видео — так задумано: QR на карточке открывает упражнение на телефоне, его показывает зверушка (QR-карточки заложены в смету пилота)", en: "Diagram from the demo video, the planned flow: a QR code on a card opens the exercise on a phone, where a cartoon animal shows it (QR cards are in the pilot budget)" } }
 size: sm
-order: 4
+order: 8
 featured: true
 achievements: [ 2026-aqmola-power-participation ]
 ---

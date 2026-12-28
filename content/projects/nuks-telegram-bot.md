@@ -35,8 +35,8 @@ gallery:
   - { src: ./media/nuks-telegram-bot/1.webp, caption: { ru: "Слайд о проблеме: около 4 300 детей с ЗПР в Акмолинской области", en: "Problem slide: about 4,300 children with developmental delays in Akmola Region" } }
   - { src: ./media/nuks-telegram-bot/2.webp, caption: { ru: "Слайд «Идея»: Telegram-справочник для родителей по методике НУКс", en: "The ‘Idea’ slide: a Telegram guide for parents built on the NUKS method" } }
   - { src: ./media/nuks-telegram-bot/3.webp, caption: { ru: "Слайд «План»: бот создан, следующий шаг — тестирование на фокус-группе родителей", en: "The ‘Plan’ slide: the bot is built; next comes testing with a focus group of parents" } }
-size: lg
-order: 5
+size: sm
+order: 9
 featured: false
 achievements: [ 2024-aqmola-power-it-3rd ]
 ---

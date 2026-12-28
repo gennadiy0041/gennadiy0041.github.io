@@ -40,7 +40,7 @@ gallery:
   - { src: ./media/fire-ai-detection-review/3.webp, caption: { ru: "Перенос на новые объекты: доля верных решений 94,31 → 76,23 % и 98,72 → 79,23 %; с LwF — 91,41 %", en: "Moving to new sites: accuracy 94.31 → 76.23% and 98.72 → 79.23%; with LwF, back up to 91.41%" } }
   - { src: ./media/fire-ai-detection-review/4.webp, caption: { ru: "Что нужно для внедрения: испытания по ISO 7240-29:2024, второй канал, событийные метрики, оператор", en: "What deployment takes: ISO 7240-29:2024 testing, a second channel, event-based metrics and an operator" } }
 size: sm
-order: 6
+order: 10
 featured: false
 achievements: []
 ---

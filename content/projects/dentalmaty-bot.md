@@ -36,7 +36,7 @@ gallery:
   - { src: ./media/dentalmaty-bot/2.webp, caption: { ru: "Ответы GPT-4o: цена отбеливания, удаление зуба, адрес (скрыт) и вопрос не по теме, который бот возвращает к услугам клиники", en: "GPT-4o replies: whitening prices, tooth extraction, the address (hidden) and an off-topic question steered back to the clinic's services" } }
   - { src: ./media/dentalmaty-bot/3.webp, caption: { ru: "Тестовая заявка, записанная ботом в Google Sheets; соседняя строка и номер телефона скрыты", en: "A test request the bot wrote to Google Sheets; the other row and the phone number are hidden" } }
 size: sm
-order: 15
+order: 19
 featured: false
 achievements: []
 ---

@@ -38,7 +38,7 @@ gallery:
   - { src: ./media/english-practice-hub/2.webp, caption: { ru: "Шахматы против простого бота: ИИ-тренер комментирует ходы игрока и попутно учит шахматным и английским выражениям", en: "Chess against a simple bot: an AI coach comments on the player's moves and teaches chess and English phrases along the way" } }
   - { src: ./media/english-practice-hub/3.webp, caption: { ru: "Прогресс хранится только в браузере: уровень и XP, серии дней, счётчики занятий и 8 значков", en: "Progress is stored in the browser only: level and XP, day streaks, activity counters and 8 badges" } }
 size: sm
-order: 8
+order: 14
 featured: false
 achievements: []
 ---

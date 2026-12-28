@@ -10,11 +10,11 @@ main:
     en: "I study at Abai Myrzakhmetov Kokshetau University, build AI products, take them to hackathons and startup contests, and speak at research conferences."
   about:
     ru:
-      - "Делаю AI-продукты и довожу их до защиты: сам пишу техзадание и собираю прототип вместе с ИИ-агентами. Так за 24 часа в одиночку появился Overrule на хакатоне Business Cup 2.0, а с командой Enactus Myrzakhmetov — Tamyr, который вышел в финал National Founder Cup 2026. На областном конкурсе AQMOLA POWER 2024 получил III место в направлении IT, а в декабре 2026 года с командой — диплом II степени на «Turing Arena» IT FEST 2026 в Астане."
+      - "Делаю AI-продукты и довожу их до защиты: сам пишу техзадание и собираю прототип вместе с ИИ-агентами. Qalyp победил на AI Pizza Pitch в октябре 2026 года, а со 2 декабря открыт в учебной системе моего университета как бесплатный пилот. За 24 часа в одиночку появился Overrule на хакатоне Business Cup 2.0, а с командой Enactus Myrzakhmetov — Tamyr, который вышел в финал National Founder Cup 2026. На областном конкурсе AQMOLA POWER 2024 получил III место в направлении IT, а в декабре 2026 года с командой — диплом II степени на «Turing Arena» IT FEST 2026 в Астане."
       - "Учусь на третьем курсе Кокшетауского университета имени Абая Мырзахметова по программе «Безопасность жизнедеятельности и защита окружающей среды», до этого окончил колледж «Арна» по специальности «Защита в чрезвычайных ситуациях». В 2026 году семестр учился по обмену в Universitas Negeri Surabaya в Индонезии."
       - "Участвую в научных конференциях по пожарной безопасности и охране окружающей среды. В свободное время — баскетбол и бег."
     en:
-      - "I build AI products and take them all the way to a defence: I write the spec myself and assemble the prototype together with AI coding agents. That is how I built Overrule solo in 24 hours at the Business Cup 2.0 hackathon, and how our Enactus Myrzakhmetov team made Tamyr, which reached the National Founder Cup 2026 final. At the regional AQMOLA POWER 2024 contest I took third place in the IT track, and in December 2026 our team received a 2nd-degree diploma at the Turing Arena of IT FEST 2026 in Astana."
+      - "I build AI products and take them all the way to a defence: I write the spec myself and assemble the prototype together with AI coding agents. Qalyp won AI Pizza Pitch in October 2026 and has been open in my university's learning system as a free pilot since 2 December. I built Overrule solo in 24 hours at the Business Cup 2.0 hackathon, and with the Enactus Myrzakhmetov team made Tamyr, which reached the National Founder Cup 2026 final. At the regional AQMOLA POWER 2024 contest I took third place in the IT track, and in December 2026 our team received a 2nd-degree diploma at the Turing Arena of IT FEST 2026 in Astana."
       - "I am a third-year student at Abai Myrzakhmetov Kokshetau University in Life Safety and Environmental Protection; before that I graduated from Arna Higher College in emergency protection. In 2026 I spent a semester on exchange at Universitas Negeri Surabaya in Indonesia."
       - "I take part in research conferences on fire safety and environmental protection. Outside of that — basketball and running."
   location: { ru: "Кокшетау, Казахстан", en: "Kokshetau, Kazakhstan" }
@@ -81,4 +81,4 @@ main:
     - { kind: telegram, label: "Telegram · @mnngkv_11", url: "https://t.me/mnngkv_11", primary: true }
     - { kind: github, label: "GitHub · gennadiy0041", url: "https://github.com/gennadiy0041" }
     - { kind: instagram, label: "Instagram · @mnngkv_11", url: "https://www.instagram.com/mnngkv_11/" }
-  updated: "2026-11-30"
+  updated: "2026-12-28"

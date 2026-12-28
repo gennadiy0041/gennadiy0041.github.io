@@ -35,7 +35,7 @@ cover: ./media/ecowallbot/cover.webp
 coverAlt: { ru: "ИИ-иллюстрация к боту: фитостена из свисающих папоротников, цветов и комнатных растений в солнечных лучах", en: "AI illustration for the bot: a living wall of trailing ferns, flowers and houseplants in a shaft of sunlight" }
 gallery: []
 size: sm
-order: 14
+order: 18
 featured: false
 achievements: []
 ---

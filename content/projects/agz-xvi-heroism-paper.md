@@ -30,7 +30,7 @@ cover: ./media/agz-xvi-heroism-paper/cover.webp
 coverAlt: { ru: "Сертификат участника XVI Международной научно-практической конференции «Актуальные проблемы пожарной безопасности, предупреждения и ликвидации чрезвычайных ситуаций» на имя Козлова Геннадия Владимировича; конференция приурочена к 110-летию Героя Советского Союза Малика Габдуллина и 30-летию МЧС Республики Казахстан", en: "Certificate (in Russian) issued to Gennadiy Kozlov for taking part in the 16th International Scientific and Practical Conference ‘Current Problems of Fire Safety, Prevention, and Emergency Response’, held to mark 110 years since the birth of Malik Gabdullin, Hero of the Soviet Union, and 30 years of Kazakhstan's Ministry of Emergency Situations" }
 gallery: []
 size: sm
-order: 10
+order: 13
 featured: false
 achievements: [ 2025-agz-xvi-conference-paper ]
 ---

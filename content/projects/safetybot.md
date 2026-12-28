@@ -37,7 +37,7 @@ gallery:
   - { src: ./media/safetybot/1.webp, caption: { ru: "Код «Справочника»: правила по СИЗ, эвакуации, электробезопасности и работе на высоте", en: "The Guide in code: rules on PPE, evacuation, electrical safety and work at height" } }
   - { src: ./media/safetybot/2.webp, caption: { ru: "Код «Совета дня» и «Экстренных контактов»: случайный совет и шесть номеров служб", en: "Tip of the day and Emergency contacts in code: a random tip and six service numbers" } }
 size: sm
-order: 13
+order: 17
 featured: false
 achievements: []
 ---

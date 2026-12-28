@@ -39,7 +39,7 @@ gallery:
   - { src: ./media/safeqr/2.webp, caption: { ru: "Стартовая страница опубликованного приложения", en: "Start page of the live app" } }
   - { src: ./media/safeqr/4.webp, caption: { ru: "Бизнес-модель: внедрение под ключ и подписка; цены — гипотеза для проверки на пилоте", en: "Business model: turnkey setup plus a subscription; the prices are a hypothesis to test in a pilot" } }
 size: sm
-order: 7
+order: 11
 featured: false
 achievements: []
 ---
